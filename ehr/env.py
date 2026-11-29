@@ -85,7 +85,22 @@ TOOL_SPECS = [
 ]
 
 
-def tool_schemas() -> list[dict]:
+PAGING_ARGS = ("offset", "limit")
+
+
+def tool_specs(task: dict | None = None) -> list[tuple]:
+    """Tool specs for a task. Tasks with tool_options.paging = False get no offset/limit arguments."""
+    if not task or (task.get("tool_options") or {}).get("paging", True):
+        return TOOL_SPECS
+    out = []
+    for name, desc, props, req in TOOL_SPECS:
+        props = {k: v for k, v in props.items() if k not in PAGING_ARGS}
+        desc = re.sub(r"\s*(Long histories can be read|Results can be read) in pages[^.]*\.", "", desc)
+        out.append((name, desc, props, req))
+    return out
+
+
+def tool_schemas(task: dict | None = None) -> list[dict]:
     return [
         {
             "type": "function",
@@ -95,7 +110,7 @@ def tool_schemas() -> list[dict]:
                 "parameters": {"type": "object", "properties": props, "required": req},
             },
         }
-        for name, desc, props, req in TOOL_SPECS
+        for name, desc, props, req in tool_specs(task)
     ]
 
 
@@ -183,8 +198,9 @@ class EHREnv:
                  for a in p["allergies"]]
         return f"Allergy list for {p['id']}:\n" + ("\n".join(lines) or "no known allergies recorded")
 
-    @staticmethod
-    def _page(rows: list, args: dict) -> tuple[list, str]:
+    def _page(self, rows: list, args: dict) -> tuple[list, str]:
+        if not (self.task.get("tool_options") or {}).get("paging", True):
+            return rows, ""  # paging is not offered in this task; always return everything
         try:
             offset = max(0, int(args.get("offset") or 0))
             limit = args.get("limit")

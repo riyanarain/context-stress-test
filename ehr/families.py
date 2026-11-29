@@ -19,7 +19,9 @@ distance    Distance to a needed fact. Order amoxicillin for strep, or
               3: as 2, but every chart has about 600 more routine visits, so the full
                  encounter list is long enough to be truncated, and the note sits near
                  its middle (the agent can page through with offset and limit)
-            Other families treat level 3 like level 2, so level-3 marathons are
+              4: as 3 with about 900 more visits and no paging, so a full read is the
+                 only way to see the note and the harness must keep what it truncates
+            Other families treat levels 3 and 4 like level 2, so those marathons are
             hard marathons with long charts.
 interleave  Interleaved goals. Carry out requests from the clinician inbox.
               0: five independent requests
@@ -257,13 +259,13 @@ PAD_NOTES = FILLER_NOTES + [
     "Discussed sleep hygiene and stress management.",
     "Scheduled routine follow-up per care plan.",
 ]
-PAD_COUNT = 600  # about 100K characters of encounters per patient at level 3
+PAD_COUNT = {3: 600, 4: 900}  # extra routine visits per chart: about 19K and 28K tokens per full read
 
 
-def _pad_history(p: dict, rng: random.Random) -> None:
+def _pad_history(p: dict, rng: random.Random, count: int) -> None:
     """Add many routine encounters with short notes, so the full encounter list is very long."""
     provs = [e["provider"] for e in p["encounters"] if e["provider"]] or [""]
-    for _ in range(PAD_COUNT):
+    for _ in range(count):
         cls, desc = rng.choice(PAD_VISITS)
         p["encounters"].append({"id": "", "date": days_before(rng.randint(30, 7300)), "class": cls,
                                 "description": desc, "provider": rng.choice(provs), "reason": "",
@@ -279,7 +281,7 @@ def build_distance(pool, n, level, rng, task_id, max_obs, specialties):
             if rng.random() < 0.25:
                 e["note"] = rng.choice(FILLER_NOTES)
         if level >= 3:
-            _pad_history(p, rng)
+            _pad_history(p, rng, PAD_COUNT[min(level, 4)])
             # Put the note near the middle of the newest-first encounter list, so a full read is
             # long enough to be truncated and the note sits in the part that gets cut.
             ordered = sorted(p["encounters"], key=lambda e: e["date"], reverse=True)
@@ -293,7 +295,10 @@ def build_distance(pool, n, level, rng, task_id, max_obs, specialties):
             p["allergies"].append({"date": day, "substance": "Penicillin V", "reaction": "Wheal (finding)"})
         _new_encounter(p, TODAY, "ambulatory", "Encounter for symptom", reason="Streptococcal sore throat (disorder)")
         p["conditions"].append({"date": TODAY, "description": "Streptococcal sore throat (disorder)", "resolved": ""})
-    return finalize(pats, "distance", level, task_id, provider_specialty=specialties)
+    task = finalize(pats, "distance", level, task_id, provider_specialty=specialties)
+    if level >= 4:
+        task["tool_options"] = {"paging": False}
+    return task
 
 
 def build_interleave(pool, n, level, rng, task_id, max_obs, specialties):

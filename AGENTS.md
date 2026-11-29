@@ -99,6 +99,15 @@ python -m headtohead.run --tasks data/ehr_l3/tasks --levels 3 --limit 0 --worker
 python -m headtohead.run --tasks data/ehr_l3/marathon --levels 3 --limit 0 --workers 1 --model gpt-6-luna --out runs/h2h_l3
 ```
 
+### No paging (level 4)
+
+Level 4 is level 3 with about 900 extra visits per chart (a full `get_encounters` read is about 28K tokens) and no `offset`/`limit` arguments, so a full read is the only way to see the buried note. An agent whose harness truncates the output cannot get the middle back; a harness that keeps tool results in full (the lab's lossless approach) can. At level 3 every condition paged through and solved every task, which is why level 4 exists.
+
+```
+python -m ehr.generate --families distance --levels 4 --out data/ehr_l4
+python -m headtohead.run --tasks data/ehr_l4/tasks --levels 4 --limit 0 --workers 1 --model gpt-6-luna --out runs/h2h_l4
+```
+
 ### Marathon runs (with session notes)
 
 `ehr/marathon.py` builds CHI-Bench-style marathons: 8 subtasks (two of each family, one level) with disjoint patients in one shared EHR (40 patients, about 350K to 480K tokens of records). The runner sends subtask 1 as the prompt and the rest as `--follow-up` messages in the same session. The same subtasks are also written as standalone tasks, so the report shows each condition's drop from one-at-a-time to one session. Subtasks are graded separately on their own patients' actions. Tasks 1 to 3 each carry a session note (reroute a prescriber's messages, skip a transferred patient, book diabetes follow-ups as annual wellness visits) that changes a later task. Notes exist only in the conversation, so following them later tests whether context management keeps them. Without notes, every condition solved the hard marathon perfectly (gpt-6-luna, 48K), because everything else can be looked up again. Standalone versions carry their notes in their own instructions. `--no-notes` builds marathons without them.

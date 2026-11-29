@@ -188,6 +188,8 @@ def build_marathon(pool, specialties, families, level, n_patients, rng, marathon
     }
     rules = select_session_rules(marathon, rng) if with_notes else []
     marathon["session_rules"] = rules
+    if level >= 4:
+        marathon["tool_options"] = {"paging": False}
     marathon["instructions"] = intro(n) + "\n\n" + subtask_prompt(1, n, subtasks[0], rules)
     marathon["follow_ups"] = [subtask_prompt(k, n, s, rules) for k, s in enumerate(subtasks[1:], start=2)]
     for k, s in enumerate(singles, start=1):

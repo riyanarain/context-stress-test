@@ -18,16 +18,16 @@ import json
 import sys
 from pathlib import Path
 
-from ehr.env import TOOL_SPECS, EHREnv
+from ehr.env import EHREnv, tool_specs
 
 PROTOCOL_DEFAULT = "2025-06-18"
 
 
-def tool_list() -> list[dict]:
+def tool_list(task: dict | None = None) -> list[dict]:
     return [
         {"name": n, "description": d,
          "inputSchema": {"type": "object", "properties": props, "required": req}}
-        for n, d, props, req in TOOL_SPECS
+        for n, d, props, req in tool_specs(task)
     ]
 
 
@@ -57,7 +57,7 @@ def handle(env: EHREnv, state_path: Path, msg: dict) -> dict | None:
         result = {"protocolVersion": proto, "capabilities": {"tools": {"listChanged": False}},
                   "serverInfo": {"name": "mock-ehr", "version": "1.0"}}
     elif method == "tools/list":
-        result = {"tools": tool_list()}
+        result = {"tools": tool_list(env.task)}
     elif method == "tools/call":
         p = msg.get("params") or {}
         out = env.call(p.get("name", ""), p.get("arguments") or {})

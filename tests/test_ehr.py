@@ -157,3 +157,22 @@ def test_paging_and_long_chart_level():
     assert "showing 1 to 2 of" in labs and len(labs.splitlines()) == 3
     # other families treat level 3 like level 2
     assert build("update", 3)["events"] and build("interleave", 3)["events"]
+
+
+def test_level4_has_no_paging():
+    from ehr.env import tool_schemas
+    from ehr.mcp_server import tool_list
+
+    task = build("distance", 4)
+    assert task["tool_options"] == {"paging": False}
+    enc = next(t for t in tool_list(task) if t["name"] == "get_encounters")
+    assert set(enc["inputSchema"]["properties"]) == {"patient_id"} and "pages" not in enc["description"]
+    labs = next(t for t in tool_schemas(task) if t["function"]["name"] == "get_labs")
+    assert "offset" not in labs["function"]["parameters"]["properties"]
+    env = EHREnv(task)
+    pid = next(pid for pid, p in task["patients"].items() if any("penicillin" in e["note"] for e in p["encounters"]))
+    full = env.call("get_encounters", {"patient_id": pid})
+    assert env.call("get_encounters", {"patient_id": pid, "offset": 5, "limit": 3}) == full  # paging ignored
+    assert len(full) > 90000
+    # level 3 still offers paging
+    assert "offset" in next(t for t in tool_list(build("distance", 3)) if t["name"] == "get_encounters")["inputSchema"]["properties"]

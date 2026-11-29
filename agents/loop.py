@@ -29,7 +29,7 @@ def run_episode(task: dict, client, policy, max_steps: int = 80, trace_path: str
         {"role": "system", "content": SYSTEM_PROMPT.format(today=task["today"])},
         {"role": "user", "content": task["instructions"]},
     ]
-    tools = tool_schemas()
+    tools = tool_schemas(task)
     trace = []
     totals = {"prompt_tokens": 0, "completion_tokens": 0, "model_calls": 0, "tool_calls": 0,
               "summary_prompt_tokens": 0, "summary_completion_tokens": 0, "max_context_tokens": 0}
