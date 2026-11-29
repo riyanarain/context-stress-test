@@ -88,9 +88,9 @@ python -m headtohead.run --report runs/h2h_pilot
 
 Defaults: model gpt-5.6-terra, ChatGPT subscription lane, 48K window, and three conditions: `codex-shipped` (production), `codex` (the lab's release), and `codex-shipped+verify` (production plus our verify-before-finishing prompt, fixes B and C). `ours` writes its run folders to `~/ours-work/runs`; our results and per-run logs go to `runs/` (gitignored). Reruns skip completed runs. A run that ends with `usage_limit` means the ChatGPT quota ran out; wait and rerun.
 
-### Marathon runs
+### Marathon runs (with session notes)
 
-`ehr/marathon.py` builds CHI-Bench-style marathons: 8 subtasks (two of each family, one level) with disjoint patients in one shared EHR (40 patients, about 350K to 480K tokens of records). The runner sends subtask 1 as the prompt and the rest as `--follow-up` messages in the same session. The same subtasks are also written as standalone tasks, so the report shows each condition's drop from one-at-a-time to one session. Subtasks are graded separately on their own patients' actions.
+`ehr/marathon.py` builds CHI-Bench-style marathons: 8 subtasks (two of each family, one level) with disjoint patients in one shared EHR (40 patients, about 350K to 480K tokens of records). The runner sends subtask 1 as the prompt and the rest as `--follow-up` messages in the same session. The same subtasks are also written as standalone tasks, so the report shows each condition's drop from one-at-a-time to one session. Subtasks are graded separately on their own patients' actions. Tasks 1 to 3 each carry a session note (reroute a prescriber's messages, skip a transferred patient, book diabetes follow-ups as annual wellness visits) that changes a later task. Notes exist only in the conversation, so following them later tests whether context management keeps them. Without notes, every condition solved the hard marathon perfectly (gpt-6-luna, 48K), because everything else can be looked up again. Standalone versions carry their notes in their own instructions. `--no-notes` builds marathons without them.
 
 ```
 python -m ehr.marathon --levels 0 2                    # data/ehr/marathon and data/ehr/marathon_singles

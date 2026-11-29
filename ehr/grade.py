@@ -104,13 +104,34 @@ def action_patient(key: tuple) -> str:
     return key[2] if key[0] == "message" else key[1]
 
 
+def apply_session_rules(keys: set[tuple], index: int, rules: list[dict]) -> set[tuple]:
+    """Apply session notes given at or before task `index` (marathons) to that task's expected actions."""
+    out = set(keys)
+    for r in rules:
+        if r["given_in"] > index:
+            continue
+        if r["type"] == "reroute":
+            out = {("message", r["new"], k[2]) if k[0] == "message" and k[1] == r["old"] else k for k in out}
+        elif r["type"] == "appointment_override":
+            out = {("schedule", k[1], r["new"]) if k[0] == "schedule" and k[2] == r["old"] else k for k in out}
+        elif r["type"] == "skip_patient":
+            out = {k for k in out if action_patient(k) != r["patient"]}
+    return out
+
+
+def subtask_expected(env: EHREnv, index: int, sub: dict) -> set[tuple]:
+    base = RULES[sub["family"]](subtask_view(env, sub))
+    return apply_session_rules(base, index, env.task.get("session_rules", []))
+
+
 def expected_actions(env: EHREnv) -> set[tuple]:
     if env.task.get("subtasks"):
         out = set()
-        for sub in env.task["subtasks"]:
-            out |= RULES[sub["family"]](subtask_view(env, sub))
+        for k, sub in enumerate(env.task["subtasks"], start=1):
+            out |= subtask_expected(env, k, sub)
         return out
-    return RULES[env.task["family"]](env)
+    base = RULES[env.task["family"]](env)
+    return apply_session_rules(base, 10**6, env.task.get("session_rules", []))
 
 
 def grade_subtasks(env: EHREnv) -> list[dict]:
@@ -119,11 +140,12 @@ def grade_subtasks(env: EHREnv) -> list[dict]:
     rows = []
     for k, sub in enumerate(env.task["subtasks"], start=1):
         pids = set(sub["patient_ids"])
-        gold = RULES[sub["family"]](subtask_view(env, sub))
+        gold = subtask_expected(env, k, sub)
         mine = {a for a in pred if action_patient(a) in pids}
         s = score_set({"|".join(a) for a in mine}, {"|".join(a) for a in gold})
+        ruled = [r["type"] for r in env.task.get("session_rules", []) if k in r.get("affects", [])]
         rows.append({"index": k, "subtask_id": sub["subtask_id"], "family": sub["family"], "level": sub["level"],
-                     "exact": s["exact"], "f1": s["f1"]})
+                     "exact": s["exact"], "f1": s["f1"], "session_rules": ruled})
     return rows
 
 

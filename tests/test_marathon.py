@@ -97,3 +97,31 @@ def test_runner_sends_follow_ups_and_reports_drop(tmp_path):
         single_rows.append(run_one(args_for(tmp_path), sp, s, "codex-shipped", 48000, tmp_path / "out"))
     table = "\n".join(marathon_table([r] + single_rows))
     assert "1.00 (5) | 1.00 | +0.00" in table
+
+
+def test_session_notes_are_given_once_and_change_later_tasks():
+    from ehr.families import FAMILIES
+    from ehr.grade import RULES, subtask_view
+
+    m, singles = build_marathon(fake_pool(n=60, seed=5), {}, FAMILIES * 2, 2, 5, random.Random("n"), "marathon-L2-000", 200)
+    rules = m["session_rules"]
+    assert {r["type"] for r in rules} >= {"skip_patient", "appointment_override"}
+    for r in rules:
+        assert r["affects"] and min(r["affects"]) > r["given_in"]
+        prompts = [m["instructions"]] + m["follow_ups"]
+        from ehr.marathon import note_text
+        hits = [i + 1 for i, p in enumerate(prompts) if note_text(r) in p]
+        assert hits == [r["given_in"]]  # stated once, in its own task
+    # an agent that forgets the notes fails exactly the tasks the notes affect
+    env = EHREnv(m)
+    for k, sub in enumerate(m["subtasks"], start=1):
+        from ehr.oracle import _write_call
+        for key in sorted(RULES[sub["family"]](subtask_view(env, sub))):
+            env.call(*_write_call(key, env))
+    failed = {s["index"] for s in grade(env)["subtasks"] if s["exact"] < 1}
+    assert failed == {k for r in rules for k in r["affects"]}
+    # standalone versions carry their notes and are solvable
+    for k, s in enumerate(singles, start=1):
+        if any(k in r["affects"] for r in rules):
+            assert s["instructions"].startswith("Note: ") and s["session_rules"]
+        assert grade(solve(s))["exact"] == 1.0
