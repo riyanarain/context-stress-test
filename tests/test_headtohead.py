@@ -114,3 +114,24 @@ def test_verify_variant_adds_checklist_and_keeps_harness(tmp_path):
     assert "+" not in cmd[cmd.index("--task") + 1]
     r = run_one(args_for(tmp_path), p, t, "codex-shipped+verify", 48000, tmp_path / "out")
     assert r["harness"] == "codex-shipped+verify" and r["status"] == "completed" and r["exact"] == 1.0
+
+
+def test_server_resumes_after_restart(tmp_path):
+    p, t = make_task(tmp_path, "interleave", 0)
+    state = tmp_path / "state.json"
+    call = lambda i, name, args: {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": args}}
+    key = t["inbox"][0]["_action"]["key"]
+    first = [call(1, "read_inbox", {})]
+    if key[0] == "schedule":
+        first.append(call(2, "schedule_appointment", {"patient_id": key[1], "appointment_type": key[2]}))
+    elif key[0] == "hold":
+        first.append(call(2, "hold_medication", {"patient_id": key[1], "medication": key[2]}))
+    else:
+        first.append(call(2, "order_medication", {"patient_id": key[1], "medication": key[2]}))
+    serve(str(p), str(state), io.StringIO("\n".join(json.dumps(x) for x in first) + "\n"), io.StringIO())
+    # a second server process on the same state keeps the earlier action and numbers new ones after it
+    out = io.StringIO()
+    serve(str(p), str(state), io.StringIO(json.dumps(call(3, "list_patients", {})) + "\n"), out)
+    st = json.loads(state.read_text())
+    assert len(st["actions"]) == 1 and st["n_calls"] == 3
+    assert "NEW" not in json.dumps(st["inbox"][0].get("seen"))

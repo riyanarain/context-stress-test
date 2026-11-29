@@ -2,7 +2,10 @@
 
 No dependencies: it speaks MCP's JSON-RPC over newline-delimited stdin/stdout.
 After every tool call it writes the environment's state to --state, so the run
-can be graded afterwards with `python -m ehr.grade_state`.
+can be graded afterwards with `python -m ehr.grade_state`. If --state already
+exists for the same task, the server continues from it, because agent runners
+restart MCP servers between user messages. The runner deletes the state file
+before each new run.
 
 Usage (normally launched by the agent from an MCP config):
     python -m ehr.mcp_server --task data/ehr/tasks/update-L2-000.json --state /path/state.json
@@ -67,10 +70,28 @@ def handle(env: EHREnv, state_path: Path, msg: dict) -> dict | None:
     return {"jsonrpc": "2.0", "id": mid, "result": result}
 
 
+def restore_state(env: EHREnv, state: dict) -> None:
+    """Continue from a saved state. Agent runners restart MCP servers between user messages
+    (each marathon follow-up), so the environment must survive restarts."""
+    env.patients = state["patients"]
+    env.inbox = state["inbox"]
+    env.events = state["events"]
+    env.actions = state["actions"]
+    env.done = state["done"]
+    env.n_calls = state.get("n_calls", 0)
+    env.n_writes = sum(1 for a in state["actions"])
+    env.call_log = state.get("call_log", [])
+
+
 def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout) -> None:
-    env = EHREnv(json.loads(Path(task_path).read_text()))
+    task = json.loads(Path(task_path).read_text())
+    env = EHREnv(task)
     sp = Path(state_path)
     sp.parent.mkdir(parents=True, exist_ok=True)
+    if sp.exists():
+        prev = json.loads(sp.read_text())
+        if prev.get("task_id") == task["task_id"]:
+            restore_state(env, prev)
     save_state(env, sp)
     for line in inp:
         line = line.strip()

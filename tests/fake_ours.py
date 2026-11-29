@@ -23,8 +23,12 @@ ap.add_argument("--follow-up", action="append", default=[])
 a = ap.parse_args()
 cfg = json.loads(Path(a.mcp_servers).read_text())["ehr"]
 task_path = cfg["args"][cfg["args"].index("--task") + 1]
-proc = subprocess.Popen([cfg["command"], *cfg["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                        env={**os.environ, **cfg.get("env", {})})
+def start():
+    return subprocess.Popen([cfg["command"], *cfg["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                            env={**os.environ, **cfg.get("env", {})})
+
+
+proc = start()
 
 
 def rpc(i, method, params=None):
@@ -44,6 +48,11 @@ for i in range(3, 300):
         break
     shadow.call(name, args)
     rpc(i, "tools/call", {"name": name, "arguments": args})
+    if a.follow_up and i % 10 == 0:  # the real runner restarts MCP servers between user messages
+        proc.stdin.close()
+        proc.wait()
+        proc = start()
+        rpc(1, "initialize", {"protocolVersion": "2025-06-18"})
     if name == "finish":
         break
 proc.stdin.close()
