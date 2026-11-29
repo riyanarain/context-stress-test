@@ -41,6 +41,25 @@ Task:
 {instructions}"""
 
 
+# Prompt additions tested on top of a harness, written as HARNESS+VARIANT (e.g. codex-shipped+verify).
+VARIANTS = {
+    "verify": """
+Before you call finish, check your work against the system, not your memory:
+1. Write down every action the task requires, patient by patient.
+2. Re-read the current records for each affected patient (labs, medications, appointments) and the inbox.
+3. Confirm each required action is recorded, cancel any action that no longer applies, and take any that are missing.
+If a tool output was cut short, query it again more narrowly (for example with test_name) before relying on it.
+If you see an [ALERT], re-read the records it mentions.""",
+}
+
+
+def split_condition(cond: str) -> tuple[str, str | None]:
+    harness, _, variant = cond.partition("+")
+    if variant and variant not in VARIANTS:
+        raise SystemExit(f"unknown variant {variant!r}; known: {sorted(VARIANTS)}")
+    return harness, variant or None
+
+
 def load_tasks(task_dir: Path, families, levels, limit) -> list[tuple[Path, dict]]:
     out, seen = [], defaultdict(int)
     for f in sorted(task_dir.glob("*.json")):
@@ -53,6 +72,10 @@ def load_tasks(task_dir: Path, families, levels, limit) -> list[tuple[Path, dict
             continue
         out.append((f.resolve(), t))
     return out
+
+
+def run_task_id(task: dict, cond: str, window: int) -> str:
+    return f"{task['task_id']}-{cond.replace('+', '-')}-w{window}"
 
 
 def job_id(task: dict, harness: str, window: int) -> str:
@@ -112,10 +135,14 @@ def regrade(out: Path) -> None:
     print(f"regraded {len(rows)} runs")
 
 
-def build_command(args, task: dict, harness: str, window: int, mcp_path: Path) -> list[str]:
+def build_command(args, task: dict, cond: str, window: int, mcp_path: Path) -> list[str]:
+    harness, variant = split_condition(cond)
+    prompt = PROMPT.format(today=task["today"], instructions=task["instructions"])
+    if variant:
+        prompt += "\n" + VARIANTS[variant]
     cmd = [args.ours_bin, "run", "--harness", harness, "--model", args.model, "--context-window", str(window),
-           "--lane", args.lane, "--prompt", PROMPT.format(today=task["today"], instructions=task["instructions"]),
-           "--task", f"{task['task_id']}-{harness}-w{window}", "--mcp-servers", str(mcp_path),
+           "--lane", args.lane, "--prompt", prompt,
+           "--task", run_task_id(task, cond, window), "--mcp-servers", str(mcp_path),
            "--runs-root", str(Path(args.runs_root).expanduser()), "--wall-clock-s", str(args.wall_clock_s)]
     if args.reasoning_effort:
         cmd += ["--reasoning-effort", args.reasoning_effort]
@@ -141,7 +168,7 @@ def run_one(args, task_path: Path, task: dict, harness: str, window: int, out: P
     t0 = time.time()
     with open(jdir / "ours.log", "w") as log:
         proc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
-    run_dir = find_run_dir(runs_root, f"{task['task_id']}-{harness}-w{window}", t0)
+    run_dir = find_run_dir(runs_root, run_task_id(task, harness, window), t0)
     run = {}
     if run_dir and (run_dir / "run.json").exists():
         try:
@@ -187,7 +214,8 @@ def main() -> None:
     ap.add_argument("--families", nargs="+", default=FAMILIES, choices=FAMILIES)
     ap.add_argument("--levels", nargs="+", type=int, default=[0, 2])
     ap.add_argument("--limit", type=int, default=1, help="tasks per (family, level)")
-    ap.add_argument("--harnesses", nargs="+", default=["codex-shipped", "codex"])
+    ap.add_argument("--harnesses", nargs="+", default=["codex-shipped", "codex", "codex-shipped+verify"],
+                    help="conditions: a harness, or HARNESS+VARIANT to add a prompt variant (variants: verify)")
     ap.add_argument("--windows", nargs="+", type=int, default=[48000])
     ap.add_argument("--model", default="gpt-5.6-terra")
     ap.add_argument("--lane", default="subscription", choices=["subscription", "api"])

@@ -45,11 +45,11 @@ This is correlational: different Codex models are mixed together, and only one t
 | D. Cross-stage ledger | Record key facts and decisions from each stage in a structured file, and consult it before each later stage | 5, and 2 |
 | E. Policy criteria matrix | Extract the policy's criteria into a checklist with an evidence pointer for each, and fill it before deciding | 1, 4 |
 
-The lab's method (`codex` harness in `ours`) keeps what the agent collects in data structures under `data_structures/`, checked after every call. That covers A and part of D and E directly. Fixes B and C are cheap additions that could sit on top of either harness.
+The lab's Codex release (`--harness codex`) keeps what the agent collects in data structures under `data_structures/`, checked after every call. That covers A and part of D and E directly. Fixes B and C are cheap additions that could sit on top of either harness. We test them together as a prompt addition to production Codex (the `codex-shipped+verify` condition).
 
 ## How we test it
 
-`headtohead/run.py` runs production Codex (`codex-shipped`) and the lab's method (`codex`) on the same Codex version and model (gpt-5.6-terra), on mock-EHR tasks served through MCP, with a context window well below the environment size. The task families map to the categories above:
+`headtohead/run.py` runs production Codex (`codex-shipped`), the lab's Codex release (`codex`), and production Codex with our verify-before-finishing prompt (`codex-shipped+verify`) on the same Codex version and model (gpt-5.6-terra), on mock-EHR tasks served through MCP, with a context window well below the environment size. The task families map to the categories above:
 
 - update: new results arrive mid-task, so acting on stale values gives a wrong decision (1)
 - distance: the needed allergy is buried in an old note that truncation tends to cut (1, 3)

@@ -101,3 +101,16 @@ def test_relative_out_dir_and_regrade(tmp_path, monkeypatch):
     (out / "results.jsonl").write_text(json.dumps(r) + "\n")
     regrade(out)
     assert json.loads((out / "results.jsonl").read_text())["exact"] == 1.0
+
+
+def test_verify_variant_adds_checklist_and_keeps_harness(tmp_path):
+    from headtohead.run import build_command, split_condition
+
+    p, t = make_task(tmp_path)
+    assert split_condition("codex-shipped+verify") == ("codex-shipped", "verify")
+    cmd = build_command(args_for(tmp_path), t, "codex-shipped+verify", 48000, tmp_path / "m.json")
+    assert cmd[cmd.index("--harness") + 1] == "codex-shipped"
+    assert "Before you call finish" in cmd[cmd.index("--prompt") + 1]
+    assert "+" not in cmd[cmd.index("--task") + 1]
+    r = run_one(args_for(tmp_path), p, t, "codex-shipped+verify", 48000, tmp_path / "out")
+    assert r["harness"] == "codex-shipped+verify" and r["status"] == "completed" and r["exact"] == 1.0

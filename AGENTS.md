@@ -86,7 +86,7 @@ python -m headtohead.run --levels 0 2 --limit 1 --windows 48000 --workers 2 --ou
 python -m headtohead.run --report runs/h2h_pilot
 ```
 
-Defaults: model gpt-5.6-terra, ChatGPT subscription lane, harnesses `codex-shipped` and `codex`. `ours` writes its run folders to `~/ours-work/runs`; our results and per-run logs go to `runs/` (gitignored). Reruns skip completed runs. A run that ends with `usage_limit` means the ChatGPT quota ran out; wait and rerun.
+Defaults: model gpt-5.6-terra, ChatGPT subscription lane, 48K window, and three conditions: `codex-shipped` (production), `codex` (the lab's release), and `codex-shipped+verify` (production plus our verify-before-finishing prompt, fixes B and C). `ours` writes its run folders to `~/ours-work/runs`; our results and per-run logs go to `runs/` (gitignored). Reruns skip completed runs. A run that ends with `usage_limit` means the ChatGPT quota ran out; wait and rerun.
 
 ## Setup
 
