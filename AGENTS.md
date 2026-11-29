@@ -75,6 +75,19 @@ data/                 generated data (gitignored)
 runs/                 run outputs and traces (gitignored)
 ```
 
+## Head-to-head: production Codex vs the lab's method (via `ours`)
+
+The lab's runner `ours` (private, macOS only, not for redistribution; never commit it or its runs) runs Codex 0.159 with different harnesses: `codex-shipped` (production Codex) and `codex` (the lab's data-structure method), among others. `headtohead/run.py` gives it the mock EHR as an MCP server (`ehr/mcp_server.py`, no dependencies), so the agent reads records and takes actions through tools, and grades the final state from the state file the server writes after every call. A small `--context-window` puts the roughly 60K-token environment under context pressure.
+
+```
+python -m headtohead.run --dry-run
+python -m headtohead.run --families update --levels 2 --limit 1 --windows 24000 --out runs/h2h_smoke
+python -m headtohead.run --levels 0 2 --limit 1 --windows 24000 --workers 2 --out runs/h2h_pilot
+python -m headtohead.run --report runs/h2h_pilot
+```
+
+Defaults: model gpt-5.6-terra, ChatGPT subscription lane, harnesses `codex-shipped` and `codex`. `ours` writes its run folders to `~/ours-work/runs`; our results and per-run logs go to `runs/` (gitignored). Reruns skip completed runs. A run that ends with `usage_limit` means the ChatGPT quota ran out; wait and rerun.
+
 ## Setup
 
 ```

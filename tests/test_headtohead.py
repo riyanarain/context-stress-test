@@ -1,0 +1,79 @@
+import io
+import json
+import random
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+from ehr.families import BUILDERS
+from ehr.grade_state import grade_state
+from ehr.mcp_server import serve
+from headtohead.run import job_id, report, run_one, usage_from_run_json
+from tests.test_ehr import fake_pool
+
+FAKE_OURS = str(Path(__file__).with_name("fake_ours.py"))
+
+
+def make_task(tmp_path, family="update", level=2):
+    t = BUILDERS[family](fake_pool(), 8, level, random.Random(f"h2h-{family}"), f"{family}-L{level}-000", 200, {})
+    p = tmp_path / f"{t['task_id']}.json"
+    p.write_text(json.dumps(t))
+    return p, t
+
+
+def test_mcp_server_protocol_in_process(tmp_path):
+    p, t = make_task(tmp_path)
+    state = tmp_path / "state.json"
+    lines = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_patients", "arguments": {}}},
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "get_labs", "arguments": {"patient_id": "NOPE"}}},
+        {"jsonrpc": "2.0", "id": 5, "method": "bogus"},
+    ]
+    out = io.StringIO()
+    serve(str(p), str(state), io.StringIO("\n".join(json.dumps(x) for x in lines) + "\n"), out)
+    replies = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert [r["id"] for r in replies] == [1, 2, 3, 4, 5]  # no reply to the notification
+    assert replies[0]["result"]["protocolVersion"] == "2024-11-05"
+    assert len(replies[1]["result"]["tools"]) == 14
+    assert "8 patients" in replies[2]["result"]["content"][0]["text"]
+    assert replies[3]["result"]["isError"] is True
+    assert replies[4]["error"]["code"] == -32601
+    assert json.loads(state.read_text())["n_calls"] == 2
+
+
+def args_for(tmp_path):
+    return SimpleNamespace(ours_bin=FAKE_OURS, model="m", lane="subscription", reasoning_effort=None,
+                           model_info_dir=None, borrow_model_info=None, wall_clock_s=60,
+                           runs_root=str(tmp_path / "ours_runs"), python=sys.executable)
+
+
+def test_run_one_end_to_end_with_fake_ours(tmp_path):
+    p, t = make_task(tmp_path)
+    out = tmp_path / "out"
+    r = run_one(args_for(tmp_path), p, t, "codex-shipped", 16000, out)
+    assert r["status"] == "completed" and r["exit_code"] == 0
+    assert r["exact"] == 1.0 and r["finished"] and r["events_fired"] == r["events_total"] == 2
+    assert r["usage"] == {"usage.input_tokens": 1234, "usage.output_tokens": 56}
+    cfg = json.loads((out / "jobs" / job_id(t, "codex-shipped", 16000) / "mcp_servers.json").read_text())
+    assert cfg["ehr"]["args"][:2] == ["-m", "ehr.mcp_server"]
+    (out / "results.jsonl").write_text(json.dumps(r) + "\n")
+    assert "codex-shipped" in report(out)
+
+
+def test_agent_that_stops_early_is_graded_as_unfinished(tmp_path):
+    p, t = make_task(tmp_path, "interleave", 0)
+    r = run_one(args_for(tmp_path), p, t, "broken", 16000, tmp_path / "out")
+    assert r["finished"] is False
+
+
+def test_grade_state_without_state_file(tmp_path):
+    p, t = make_task(tmp_path, "distance", 0)
+    g = grade_state(p, tmp_path / "missing.json")
+    assert g["exact"] == 0.0 and g["tool_calls"] == 0
+
+
+def test_usage_walk():
+    assert usage_from_run_json({"a": {"input_tokens": 3, "x": "y"}, "total_tokens": 9}) == {"a.input_tokens": 3, "total_tokens": 9}
