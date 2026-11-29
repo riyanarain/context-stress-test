@@ -77,7 +77,7 @@ runs/                 run outputs and traces (gitignored)
 
 ## Head-to-head: production Codex vs the lab's method (via `ours`)
 
-The lab's runner `ours` (private, macOS only, not for redistribution; never commit it or its runs) runs Codex 0.159 with different harnesses: `codex-shipped` (production Codex) and `codex` (the lab's data-structure method), among others. `headtohead/run.py` gives it the mock EHR as an MCP server (`ehr/mcp_server.py`, no dependencies), so the agent reads records and takes actions through tools, and grades the final state from the state file the server writes after every call. A `--context-window` below the roughly 60K-token environment puts it under context pressure. The lab harness stops with `context_window` at 24K, so use 48K (the default).
+The lab's runner `ours` (private, macOS only, not for redistribution; never commit it or its runs) runs Codex 0.159 with different harnesses: `codex-shipped` (production Codex) and `codex` (the lab's data-structure method). Per Yucheng, `codex-shipped-direct`, `codex-clm`, and `codex-scroll` are other baselines from their own comparisons; we skip them. `headtohead/run.py` gives it the mock EHR as an MCP server (`ehr/mcp_server.py`, no dependencies), so the agent reads records and takes actions through tools, and grades the final state from the state file the server writes after every call. A `--context-window` below the roughly 60K-token environment puts it under context pressure. Yucheng recommends at least 48K, because the system prompt alone takes a large share of 24K, so use 48K (the default) or more. Do not report 24K results for the lab's harness.
 
 ```
 python -m headtohead.run --dry-run
