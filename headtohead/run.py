@@ -86,6 +86,32 @@ def usage_from_run_json(run: dict) -> dict:
     return found
 
 
+def locate_state(state: Path, run_dir: Path | None) -> Path:
+    """The state file, or a copy the server wrote inside the agent workspace (older relative-path runs)."""
+    if state.exists() or run_dir is None:
+        return state
+    hits = sorted((run_dir / "workspace").rglob("ehr_state.json"), key=lambda p: p.stat().st_mtime)
+    return hits[-1] if hits else state
+
+
+def regrade(out: Path) -> None:
+    """Recompute grades for finished runs in a results folder, without rerunning anything."""
+    path = out / "results.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    tasks = {}
+    for r in rows:
+        cfg = json.loads((out / "jobs" / r["job"] / "mcp_servers.json").read_text())["ehr"]["args"]
+        task_path = Path(cfg[cfg.index("--task") + 1])
+        state = Path(cfg[cfg.index("--state") + 1])
+        if not state.is_absolute():
+            state = out / "jobs" / r["job"] / "ehr_state.json"
+        run_dir = Path(r["run_dir"]) if r.get("run_dir") else None
+        r.update(grade_state(task_path, locate_state(state, run_dir)))
+        tasks[r["job"]] = r
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    print(f"regraded {len(rows)} runs")
+
+
 def build_command(args, task: dict, harness: str, window: int, mcp_path: Path) -> list[str]:
     cmd = [args.ours_bin, "run", "--harness", harness, "--model", args.model, "--context-window", str(window),
            "--lane", args.lane, "--prompt", PROMPT.format(today=task["today"], instructions=task["instructions"]),
@@ -102,7 +128,7 @@ def build_command(args, task: dict, harness: str, window: int, mcp_path: Path) -
 
 def run_one(args, task_path: Path, task: dict, harness: str, window: int, out: Path) -> dict:
     jid = job_id(task, harness, window)
-    jdir = out / "jobs" / jid
+    jdir = (out / "jobs" / jid).resolve()  # absolute: the agent starts the server from its own workspace
     jdir.mkdir(parents=True, exist_ok=True)
     state = jdir / "ehr_state.json"
     if state.exists():
@@ -122,6 +148,7 @@ def run_one(args, task_path: Path, task: dict, harness: str, window: int, out: P
             run = json.loads((run_dir / "run.json").read_text())
         except json.JSONDecodeError:
             run = {}
+    state = locate_state(state, run_dir)
     g = grade_state(task_path, state)
     return {
         "job": jid, "task_id": task["task_id"], "family": task["family"], "level": task["level"],
@@ -161,7 +188,7 @@ def main() -> None:
     ap.add_argument("--levels", nargs="+", type=int, default=[0, 2])
     ap.add_argument("--limit", type=int, default=1, help="tasks per (family, level)")
     ap.add_argument("--harnesses", nargs="+", default=["codex-shipped", "codex"])
-    ap.add_argument("--windows", nargs="+", type=int, default=[16000])
+    ap.add_argument("--windows", nargs="+", type=int, default=[48000])
     ap.add_argument("--model", default="gpt-5.6-terra")
     ap.add_argument("--lane", default="subscription", choices=["subscription", "api"])
     ap.add_argument("--reasoning-effort", default=None)
@@ -175,8 +202,13 @@ def main() -> None:
     ap.add_argument("--out", default="runs/h2h")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--report", default=None, help="print the summary table for a results folder and exit")
+    ap.add_argument("--regrade", default=None, help="recompute grades for a results folder from saved state, then report")
     args = ap.parse_args()
 
+    if args.regrade:
+        regrade(Path(args.regrade))
+        print(report(Path(args.regrade)))
+        return
     if args.report:
         print(report(Path(args.report)))
         return

@@ -77,12 +77,12 @@ runs/                 run outputs and traces (gitignored)
 
 ## Head-to-head: production Codex vs the lab's method (via `ours`)
 
-The lab's runner `ours` (private, macOS only, not for redistribution; never commit it or its runs) runs Codex 0.159 with different harnesses: `codex-shipped` (production Codex) and `codex` (the lab's data-structure method), among others. `headtohead/run.py` gives it the mock EHR as an MCP server (`ehr/mcp_server.py`, no dependencies), so the agent reads records and takes actions through tools, and grades the final state from the state file the server writes after every call. A small `--context-window` puts the roughly 60K-token environment under context pressure.
+The lab's runner `ours` (private, macOS only, not for redistribution; never commit it or its runs) runs Codex 0.159 with different harnesses: `codex-shipped` (production Codex) and `codex` (the lab's data-structure method), among others. `headtohead/run.py` gives it the mock EHR as an MCP server (`ehr/mcp_server.py`, no dependencies), so the agent reads records and takes actions through tools, and grades the final state from the state file the server writes after every call. A `--context-window` below the roughly 60K-token environment puts it under context pressure. The lab harness stops with `context_window` at 24K, so use 48K (the default).
 
 ```
 python -m headtohead.run --dry-run
-python -m headtohead.run --families update --levels 2 --limit 1 --windows 24000 --out runs/h2h_smoke
-python -m headtohead.run --levels 0 2 --limit 1 --windows 24000 --workers 2 --out runs/h2h_pilot
+python -m headtohead.run --families update --levels 2 --limit 1 --windows 48000 --out runs/h2h_smoke
+python -m headtohead.run --levels 0 2 --limit 1 --windows 48000 --workers 2 --out runs/h2h_pilot
 python -m headtohead.run --report runs/h2h_pilot
 ```
 

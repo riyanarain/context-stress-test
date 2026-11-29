@@ -77,3 +77,27 @@ def test_grade_state_without_state_file(tmp_path):
 
 def test_usage_walk():
     assert usage_from_run_json({"a": {"input_tokens": 3, "x": "y"}, "total_tokens": 9}) == {"a.input_tokens": 3, "total_tokens": 9}
+
+
+def test_relative_out_dir_and_regrade(tmp_path, monkeypatch):
+    from headtohead.run import regrade
+
+    monkeypatch.chdir(tmp_path)
+    p, t = make_task(tmp_path)
+    r = run_one(args_for(tmp_path), p, t, "codex-shipped", 48000, Path("rel_out"))
+    cfg = json.loads((tmp_path / "rel_out" / "jobs" / r["job"] / "mcp_servers.json").read_text())["ehr"]["args"]
+    assert Path(cfg[cfg.index("--state") + 1]).is_absolute()
+    assert r["exact"] == 1.0
+    # an old-style run whose state landed in the agent workspace is found on regrade
+    out = tmp_path / "rel_out"
+    jdir = out / "jobs" / r["job"]
+    ws = Path(r["run_dir"]) / "workspace" / "runs" / "x"
+    ws.mkdir(parents=True)
+    (jdir / "ehr_state.json").rename(ws / "ehr_state.json")
+    old = json.loads((jdir / "mcp_servers.json").read_text())
+    old["ehr"]["args"][old["ehr"]["args"].index("--state") + 1] = "runs/x/ehr_state.json"
+    (jdir / "mcp_servers.json").write_text(json.dumps(old))
+    r["exact"] = 0.0
+    (out / "results.jsonl").write_text(json.dumps(r) + "\n")
+    regrade(out)
+    assert json.loads((out / "results.jsonl").read_text())["exact"] == 1.0
