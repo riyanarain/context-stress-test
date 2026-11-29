@@ -140,3 +140,20 @@ def test_distractor_level2_has_near_misses():
         a1c = max((o for o in p["observations"] if o["name"].startswith("Hemoglobin A1c")), key=lambda o: o["date"])
         vals.append(float(a1c["value"]))
     assert all(6.4 <= v <= 6.7 for v in vals)
+
+
+def test_paging_and_long_chart_level():
+    task = build("distance", 3)
+    env = EHREnv(task)
+    allergic = [pid for pid, p in task["patients"].items() if any("penicillin" in e["note"] for e in p["encounters"])]
+    assert allergic
+    for pid in allergic:
+        full = env.call("get_encounters", {"patient_id": pid})
+        assert len(full) > 60000 and 0.3 < full.find("penicillin") / len(full) < 0.7
+        pages = [env.call("get_encounters", {"patient_id": pid, "offset": o, "limit": 100}) for o in range(0, 800, 100)]
+        assert sum("penicillin" in pg for pg in pages) == 1 and "showing 1 to 100 of" in pages[0]
+    assert env.call("get_encounters", {"patient_id": allergic[0], "offset": "x"}).startswith("Error")
+    labs = env.call("get_labs", {"patient_id": allergic[0], "limit": 2})
+    assert "showing 1 to 2 of" in labs and len(labs.splitlines()) == 3
+    # other families treat level 3 like level 2
+    assert build("update", 3)["events"] and build("interleave", 3)["events"]

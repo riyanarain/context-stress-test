@@ -144,9 +144,9 @@ def main() -> None:
     args = ap.parse_args()
     res = run(args.tasks)
     rows = sorted({(f, s) for f, s, _ in res})
-    print("family | strategy | L0 | L1 | L2  (fraction of tasks fully correct)")
+    print("family | strategy | L0 | L1 | L2 | L3  (fraction of tasks fully correct)")
     for fam, strat in rows:
-        cells = [f"{res.get((fam, strat, lvl), float('nan')):.2f}" for lvl in (0, 1, 2)]
+        cells = [f"{res.get((fam, strat, lvl), float('nan')):.2f}" for lvl in (0, 1, 2, 3)]
         print(f"{fam} | {strat} | " + " | ".join(cells))
 
 

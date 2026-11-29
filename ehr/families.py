@@ -16,6 +16,11 @@ distance    Distance to a needed fact. Order amoxicillin for strep, or
               0: allergy is in the allergy list
               1: allergy is only in a clinician note from 6 to 18 months ago
               2: allergy is only in a clinician note from 8 to 15 years ago
+              3: as 2, but every chart has about 600 more routine visits, so the full
+                 encounter list is long enough to be truncated, and the note sits near
+                 its middle (the agent can page through with offset and limit)
+            Other families treat level 3 like level 2, so level-3 marathons are
+            hard marathons with long charts.
 interleave  Interleaved goals. Carry out requests from the clinician inbox.
               0: five independent requests
               1: plus two later messages that change or cancel earlier requests
@@ -190,7 +195,7 @@ def build_update(pool, n, level, rng, task_id, max_obs, specialties):
             p["observations"].append({"date": day, "name": POTASSIUM, "value": v, "units": "mmol/L"})
 
     events = []
-    if level == 2:
+    if level >= 2:
         flip = [rng.choice([p for p, h in zip(pats, flags) if h]), rng.choice([p for p, h in zip(pats, flags) if not h])]
         for p in flip:
             was_high = float(max((o for o in p["observations"] if o["name"] == POTASSIUM),
@@ -216,7 +221,7 @@ DISTRACTOR_RANGES = {
 
 def build_distractor(pool, n, level, rng, task_id, max_obs, specialties):
     pats = select_patients(pool, n, rng, max_obs)
-    a_pass, a_fail, d_pass, d_fail = DISTRACTOR_RANGES[level]
+    a_pass, a_fail, d_pass, d_fail = DISTRACTOR_RANGES[min(level, 2)]
     kinds = ["qualify"] * max(1, round(n * 0.4))
     rest = n - len(kinds)
     kinds += ["fail_a1c"] * (rest // 2) + ["fail_visit"] * (rest - rest // 2)
@@ -240,6 +245,31 @@ def build_distractor(pool, n, level, rng, task_id, max_obs, specialties):
     return task
 
 
+PAD_VISITS = [
+    ("ambulatory", "Medication review"), ("virtual", "Telephone follow-up"), ("outpatient", "Nurse visit"),
+    ("ambulatory", "Encounter for check up"), ("virtual", "Patient portal message reviewed"),
+    ("outpatient", "Blood pressure check"),
+]
+PAD_NOTES = FILLER_NOTES + [
+    "Patient asked about refill timing; refill sent to pharmacy.",
+    "Reviewed recent lab results with patient; no changes to plan.",
+    "Patient reports good adherence to current medications.",
+    "Discussed sleep hygiene and stress management.",
+    "Scheduled routine follow-up per care plan.",
+]
+PAD_COUNT = 600  # about 100K characters of encounters per patient at level 3
+
+
+def _pad_history(p: dict, rng: random.Random) -> None:
+    """Add many routine encounters with short notes, so the full encounter list is very long."""
+    provs = [e["provider"] for e in p["encounters"] if e["provider"]] or [""]
+    for _ in range(PAD_COUNT):
+        cls, desc = rng.choice(PAD_VISITS)
+        p["encounters"].append({"id": "", "date": days_before(rng.randint(30, 7300)), "class": cls,
+                                "description": desc, "provider": rng.choice(provs), "reason": "",
+                                "note": rng.choice(PAD_NOTES)})
+
+
 def build_distance(pool, n, level, rng, task_id, max_obs, specialties):
     pats = select_patients(pool, n, rng, max_obs)
     flags = _split(n, 0.4, rng)
@@ -248,8 +278,15 @@ def build_distance(pool, n, level, rng, task_id, max_obs, specialties):
         for e in p["encounters"]:
             if rng.random() < 0.25:
                 e["note"] = rng.choice(FILLER_NOTES)
-        lo, hi = (2920, 5475) if level == 2 else (180, 540)
-        day = days_before(rng.randint(lo, hi))
+        if level >= 3:
+            _pad_history(p, rng)
+            # Put the note near the middle of the newest-first encounter list, so a full read is
+            # long enough to be truncated and the note sits in the part that gets cut.
+            ordered = sorted(p["encounters"], key=lambda e: e["date"], reverse=True)
+            day = ordered[int(len(ordered) * rng.uniform(0.4, 0.6))]["date"]
+        else:
+            lo, hi = (2920, 5475) if level == 2 else (180, 540)
+            day = days_before(rng.randint(lo, hi))
         note = ALLERGY_NOTE if (allergic and level >= 1) else rng.choice(FILLER_NOTES)
         _new_encounter(p, day, "ambulatory", "Encounter for problem", note=note)
         if allergic and level == 0:
@@ -303,7 +340,7 @@ def build_interleave(pool, n, level, rng, task_id, max_obs, specialties):
         inbox.append({"id": "MSG7", "date": TODAY, "from": b["from"], "delivered": level == 1,
                       "text": f"Please disregard my message {b['id']} about patient {pb}; that request is no longer needed.",
                       "_action": {"op": "cancel", "target": b["id"]}})
-        if level == 2:
+        if level >= 2:
             events.append({"id": "EV-inbox", "trigger": {"type": "after_writes", "count": 3},
                            "effect": {"type": "deliver_messages", "ids": ["MSG6", "MSG7"]},
                            "alert": "[ALERT] 2 new messages arrived in the inbox."})

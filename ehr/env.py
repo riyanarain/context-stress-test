@@ -60,10 +60,13 @@ TOOL_SPECS = [
     ("get_medications", "Get every medication record for a patient, newest first, with medication ID, status, and prescriber.",
      {"patient_id": {"type": "string"}}, ["patient_id"]),
     ("get_allergies", "Get the allergy list for a patient.", {"patient_id": {"type": "string"}}, ["patient_id"]),
-    ("get_encounters", "Get every encounter for a patient, newest first, including provider and clinician notes.",
-     {"patient_id": {"type": "string"}}, ["patient_id"]),
-    ("get_labs", "Get lab results and vital signs for a patient, newest first. Optionally filter by test name (case-insensitive substring).",
-     {"patient_id": {"type": "string"}, "test_name": {"type": "string"}}, ["patient_id"]),
+    ("get_encounters", "Get encounters for a patient, newest first, including provider and clinician notes. "
+     "Long histories can be read in pages with offset (encounters to skip) and limit (encounters to return).",
+     {"patient_id": {"type": "string"}, "offset": {"type": "integer"}, "limit": {"type": "integer"}}, ["patient_id"]),
+    ("get_labs", "Get lab results and vital signs for a patient, newest first. Optionally filter by test name (case-insensitive substring). "
+     "Results can be read in pages with offset and limit.",
+     {"patient_id": {"type": "string"}, "test_name": {"type": "string"}, "offset": {"type": "integer"},
+      "limit": {"type": "integer"}}, ["patient_id"]),
     ("read_inbox", "Read every message in the clinician inbox. Messages not shown before are marked NEW.", {}, []),
     ("hold_medication", "Hold an active medication for a patient. Returns an action ID.",
      {"patient_id": {"type": "string"}, "medication": {"type": "string", "description": "Medication name, e.g. lisinopril"},
@@ -180,9 +183,23 @@ class EHREnv:
                  for a in p["allergies"]]
         return f"Allergy list for {p['id']}:\n" + ("\n".join(lines) or "no known allergies recorded")
 
+    @staticmethod
+    def _page(rows: list, args: dict) -> tuple[list, str]:
+        try:
+            offset = max(0, int(args.get("offset") or 0))
+            limit = args.get("limit")
+            limit = None if limit in (None, "") else max(1, int(limit))
+        except (TypeError, ValueError):
+            raise ValueError("offset and limit must be integers")
+        page = rows[offset: offset + limit if limit else None]
+        if offset == 0 and limit is None:
+            return page, ""
+        return page, f" showing {offset + 1} to {offset + len(page)} of {len(rows)}"
+
     def _t_get_encounters(self, args):
         p = self._patient(args)
-        rows = sorted(p["encounters"], key=lambda e: e["date"], reverse=True)
+        all_rows = sorted(p["encounters"], key=lambda e: e["date"], reverse=True)
+        rows, shown = self._page(all_rows, args)
         lines = []
         for e in rows:
             line = f"{e['id']}  {e['date']}  {e['class']}  {e['description']}  provider {e['provider']}"
@@ -191,15 +208,17 @@ class EHREnv:
             lines.append(line)
             if e["note"]:
                 lines.append(f"    Note: {e['note']}")
-        return f"Encounters for {p['id']} ({len(rows)}):\n" + "\n".join(lines)
+        return f"Encounters for {p['id']} ({len(all_rows)}{';' + shown if shown else ''}):\n" + "\n".join(lines)
 
     def _t_get_labs(self, args):
         p = self._patient(args)
         flt = str(args.get("test_name") or "").strip().lower()
         rows = [o for o in p["observations"] if not flt or flt in o["name"].lower()]
-        rows = sorted(rows, key=lambda o: o["date"], reverse=True)
+        all_rows = sorted(rows, key=lambda o: o["date"], reverse=True)
+        rows, shown = self._page(all_rows, args)
         lines = [f"{o['date']}  {o['name']}  {o['value']} {o['units']}".rstrip() for o in rows]
-        head = f"Labs for {p['id']}" + (f" matching {flt!r}" if flt else "") + f" ({len(lines)} results):\n"
+        head = (f"Labs for {p['id']}" + (f" matching {flt!r}" if flt else "")
+                + f" ({len(all_rows)} results{';' + shown if shown else ''}):\n")
         return head + ("\n".join(lines) or "none")
 
     def _t_read_inbox(self, args):
