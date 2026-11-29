@@ -126,3 +126,14 @@ def test_configs_are_well_formed():
         cfg = yaml.safe_load(p.read_text())
         assert cfg["rows"] and set(cfg["domains"]) <= {"pa_provider", "pa_um", "cm"}
         assert cfg["defaults"]["trials_root"].startswith("logs/experiments/ctx_")
+
+
+def test_codex_failure_categories():
+    from chibench.codex_failures import category
+
+    assert category("judge.md_review:final_decision") == "Wrong decision"
+    assert category("md.signed_off") == "Workflow left incomplete"
+    assert category("new_referral.site_of_service") == "Wrong field in the record"
+    assert category("judge.md_review:decision_rationale") == "Weak rationale or evidence"
+    assert category("judge.cm.stage_coherence") == "Inconsistent across stages"
+    assert category("judge.cm.outreach.quality") == "Weak patient or peer communication"
