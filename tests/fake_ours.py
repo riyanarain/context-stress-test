@@ -19,6 +19,7 @@ ap.add_argument("cmd")
 for flag in ["--harness", "--model", "--context-window", "--lane", "--prompt", "--task", "--mcp-servers",
              "--runs-root", "--wall-clock-s", "--reasoning-effort", "--model-info-dir", "--borrow-model-info"]:
     ap.add_argument(flag)
+ap.add_argument("--follow-up", action="append", default=[])
 a = ap.parse_args()
 cfg = json.loads(Path(a.mcp_servers).read_text())["ehr"]
 task_path = cfg["args"][cfg["args"].index("--task") + 1]
@@ -49,5 +50,5 @@ proc.stdin.close()
 proc.wait()
 run_dir = Path(a.runs_root) / f"{a.task}-{int(time.time())}-abc"
 run_dir.mkdir(parents=True)
-(run_dir / "run.json").write_text(json.dumps({"status": "ended", "exit_reason": "completed",
+(run_dir / "run.json").write_text(json.dumps({"status": "ended", "exit_reason": "completed", "user_messages": 1 + len(a.follow_up),
                                              "usage": {"input_tokens": 1234, "output_tokens": 56}}))

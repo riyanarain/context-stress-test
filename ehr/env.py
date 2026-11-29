@@ -35,9 +35,17 @@ APPOINTMENT_TYPES = [
 
 
 def ingredient(med_name: str) -> str:
-    """Canonical ingredient: first word of the medication name, lowercase letters only."""
-    first = med_name.strip().split()[0] if med_name.strip() else ""
-    return re.sub(r"[^a-z]", "", first.lower())
+    """Canonical ingredient: the first word with at least 3 letters, lowercase letters only.
+
+    Skips leading doses and units, so "24hr nicotine patch" gives "nicotine",
+    "1 ML DOCEtaxel 20 MG/ML Injection" gives "docetaxel", and
+    "NDA020800 0.3 ML Epinephrine Auto-Injector" gives "epinephrine".
+    """
+    for tok in med_name.split():
+        word = re.sub(r"[^A-Za-z0-9]", "", tok)
+        if len(word) >= 3 and word.isalpha():  # skips doses, units like ML, and codes like NDA020800
+            return word.lower()
+    return ""
 
 
 def _pid(args: dict) -> str:
@@ -289,7 +297,15 @@ class EHREnv:
                 ev["countdown"] -= 1
                 ready = ev["countdown"] <= 0
             elif trig["type"] == "after_writes":
-                ready = is_write and self.n_writes >= trig["count"]
+                start = trig.get("start_tool")
+                if start:  # count writes only after the agent first uses start_tool (used in marathons)
+                    if ev.get("armed_at") is None:
+                        if name == start:
+                            ev["armed_at"] = self.n_writes
+                        continue
+                    ready = is_write and self.n_writes - ev["armed_at"] >= trig["count"]
+                else:
+                    ready = is_write and self.n_writes >= trig["count"]
             else:
                 ready = False
             if ready:

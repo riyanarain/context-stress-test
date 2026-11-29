@@ -90,16 +90,55 @@ RULES = {
 }
 
 
+def subtask_view(env: EHREnv, sub: dict) -> EHREnv:
+    """A view of a marathon environment limited to one subtask's patients and inbox messages."""
+    view = EHREnv.__new__(EHREnv)
+    view.__dict__.update(env.__dict__)
+    view.task = {**env.task, "family": sub["family"]}
+    view.patients = {pid: env.patients[pid] for pid in sub["patient_ids"]}
+    view.inbox = [m for m in env.inbox if m["id"] in set(sub.get("message_ids", []))]
+    return view
+
+
+def action_patient(key: tuple) -> str:
+    return key[2] if key[0] == "message" else key[1]
+
+
 def expected_actions(env: EHREnv) -> set[tuple]:
+    if env.task.get("subtasks"):
+        out = set()
+        for sub in env.task["subtasks"]:
+            out |= RULES[sub["family"]](subtask_view(env, sub))
+        return out
     return RULES[env.task["family"]](env)
+
+
+def grade_subtasks(env: EHREnv) -> list[dict]:
+    """Per-subtask scores for a marathon: each action counts toward the subtask that owns its patient."""
+    pred = env.active_actions()
+    rows = []
+    for k, sub in enumerate(env.task["subtasks"], start=1):
+        pids = set(sub["patient_ids"])
+        gold = RULES[sub["family"]](subtask_view(env, sub))
+        mine = {a for a in pred if action_patient(a) in pids}
+        s = score_set({"|".join(a) for a in mine}, {"|".join(a) for a in gold})
+        rows.append({"index": k, "subtask_id": sub["subtask_id"], "family": sub["family"], "level": sub["level"],
+                     "exact": s["exact"], "f1": s["f1"]})
+    return rows
 
 
 def grade(env: EHREnv) -> dict:
     gold = expected_actions(env)
     pred = env.active_actions()
     s = score_set({"|".join(k) for k in pred}, {"|".join(k) for k in gold})
+    extra_fields = {}
+    if env.task.get("subtasks"):
+        subs = grade_subtasks(env)
+        extra_fields = {"subtasks": subs, "subtask_exact_mean": sum(r["exact"] for r in subs) / len(subs),
+                        "subtask_f1_mean": sum(r["f1"] for r in subs) / len(subs)}
     return {
         **s,
+        **extra_fields,
         "missing": sorted("|".join(k) for k in gold - pred),
         "extra": sorted("|".join(k) for k in pred - gold),
         "events_fired": sum(1 for ev in env.events if ev["fired"]),

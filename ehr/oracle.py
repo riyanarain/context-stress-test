@@ -29,11 +29,12 @@ class OracleAgent:
     def __init__(self, env: EHREnv, idle_calls: int = 3):
         self.env = env
         self.queue: list[tuple[str, dict]] = []
-        fam = env.task["family"]
-        if fam == "update":
-            self.queue = [("get_labs", {"patient_id": pid, "test_name": "potassium"}) for pid in sorted(env.patients)]
-        elif fam == "interleave":
-            self.queue = [("read_inbox", {})]
+        subs = env.task.get("subtasks") or [{"family": env.task["family"], "patient_ids": sorted(env.patients)}]
+        for sub in subs:
+            if sub["family"] == "update":
+                self.queue += [("get_labs", {"patient_id": pid, "test_name": "potassium"}) for pid in sub["patient_ids"]]
+            elif sub["family"] == "interleave" and ("read_inbox", {}) not in self.queue:
+                self.queue.append(("read_inbox", {}))
         self.idle_left = idle_calls
 
     def next_call(self) -> tuple[str, dict]:
@@ -49,5 +50,5 @@ class OracleAgent:
             return _write_call(key, env)
         if self.idle_left > 0:
             self.idle_left -= 1
-            return ("read_inbox" if env.task["family"] == "interleave" else "list_patients"), {}
+            return "read_inbox", {}
         return "finish", {"summary": "done"}

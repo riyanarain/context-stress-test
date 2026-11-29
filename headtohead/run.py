@@ -60,11 +60,12 @@ def split_condition(cond: str) -> tuple[str, str | None]:
     return harness, variant or None
 
 
-def load_tasks(task_dir: Path, families, levels, limit) -> list[tuple[Path, dict]]:
+def load_tasks(task_dirs, families, levels, limit) -> list[tuple[Path, dict]]:
     out, seen = [], defaultdict(int)
-    for f in sorted(task_dir.glob("*.json")):
+    files = [f for d in ([task_dirs] if isinstance(task_dirs, (str, Path)) else task_dirs) for f in sorted(Path(d).glob("*.json"))]
+    for f in files:
         t = json.loads(f.read_text())
-        if t["family"] not in families or t["level"] not in levels:
+        if t["level"] not in levels or (t["family"] != "marathon" and t["family"] not in families):
             continue
         key = (t["family"], t["level"])
         seen[key] += 1
@@ -143,7 +144,10 @@ def build_command(args, task: dict, cond: str, window: int, mcp_path: Path) -> l
     cmd = [args.ours_bin, "run", "--harness", harness, "--model", args.model, "--context-window", str(window),
            "--lane", args.lane, "--prompt", prompt,
            "--task", run_task_id(task, cond, window), "--mcp-servers", str(mcp_path),
-           "--runs-root", str(Path(args.runs_root).expanduser()), "--wall-clock-s", str(args.wall_clock_s)]
+           "--runs-root", str(Path(args.runs_root).expanduser()),
+           "--wall-clock-s", str(args.wall_clock_s * max(1, len(task.get("subtasks", [])) // 2))]
+    for fu in task.get("follow_ups", []):
+        cmd += ["--follow-up", fu]
     if args.reasoning_effort:
         cmd += ["--reasoning-effort", args.reasoning_effort]
     if args.model_info_dir:
@@ -182,7 +186,9 @@ def run_one(args, task_path: Path, task: dict, harness: str, window: int, out: P
         "harness": harness, "window": window, "model": args.model,
         "exit_code": proc.returncode, "status": run.get("exit_reason") or run.get("status") or "unknown",
         "run_dir": str(run_dir) if run_dir else None, "seconds": round(time.time() - t0, 1),
-        "usage": usage_from_run_json(run), **g,
+        "usage": usage_from_run_json(run),
+        "marathon_id": task["task_id"] if task.get("subtasks") else task.get("metadata", {}).get("marathon_id"),
+        "is_marathon": bool(task.get("subtasks")), **g,
     }
 
 
@@ -205,15 +211,36 @@ def report(out: Path) -> str:
         lines.append(f"{fam} | {lvl} | {win} | {h} | {len(rs)} | {statistics.mean(r['exact'] for r in rs):.2f} | "
                      f"{statistics.mean(r['f1'] for r in rs):.2f} | {statistics.mean(1.0 if r['finished'] else 0.0 for r in rs):.2f} | "
                      f"{statistics.mean(r['tool_calls'] for r in rs):.0f} | {dict(st)}")
+    lines += marathon_table(list(latest.values()))
     return "\n".join(lines)
+
+
+def marathon_table(rows: list[dict]) -> list[str]:
+    """Per condition: subtask accuracy run one at a time vs inside one marathon session."""
+    mar = [r for r in rows if r.get("is_marathon")]
+    if not mar:
+        return []
+    out = ["", "Marathon vs single tasks (same subtasks; exact = share of subtasks fully correct)", "",
+           "marathon | window | harness | single-task exact | marathon exact | drop | marathon status",
+           "---|---|---|---|---|---|---"]
+    for m in sorted(mar, key=lambda r: (r["marathon_id"], r["window"], r["harness"])):
+        singles = [r for r in rows if not r.get("is_marathon") and r.get("marathon_id") == m["marathon_id"]
+                   and r["harness"] == m["harness"] and r["window"] == m["window"]]
+        single = statistics.mean(r["exact"] for r in singles) if singles else None
+        mx = m.get("subtask_exact_mean", 0.0)
+        drop = f"{single - mx:+.2f}" if single is not None else "n/a"
+        out.append(f"{m['marathon_id']} | {m['window']} | {m['harness']} | "
+                   f"{f'{single:.2f} ({len(singles)})' if single is not None else 'not run'} | {mx:.2f} | {drop} | {m['status']}")
+    return out
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--tasks", default="data/ehr/tasks")
+    ap.add_argument("--tasks", nargs="+", default=["data/ehr/tasks"],
+                    help="task folders; for marathons use data/ehr/marathon data/ehr/marathon_singles")
     ap.add_argument("--families", nargs="+", default=FAMILIES, choices=FAMILIES)
     ap.add_argument("--levels", nargs="+", type=int, default=[0, 2])
-    ap.add_argument("--limit", type=int, default=1, help="tasks per (family, level)")
+    ap.add_argument("--limit", type=int, default=1, help="tasks per (family, level); 0 = all")
     ap.add_argument("--harnesses", nargs="+", default=["codex-shipped", "codex", "codex-shipped+verify"],
                     help="conditions: a harness, or HARNESS+VARIANT to add a prompt variant (variants: verify)")
     ap.add_argument("--windows", nargs="+", type=int, default=[48000])
@@ -241,9 +268,9 @@ def main() -> None:
         print(report(Path(args.report)))
         return
 
-    tasks = load_tasks(Path(args.tasks), args.families, args.levels, args.limit)
+    tasks = load_tasks(args.tasks, args.families, args.levels, args.limit)
     if not tasks:
-        raise SystemExit(f"no tasks in {args.tasks}; run python -m ehr.generate first")
+        raise SystemExit(f"no tasks in {args.tasks}; run python -m ehr.generate (or ehr.marathon) first")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     results = out / "results.jsonl"
