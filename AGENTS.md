@@ -4,9 +4,9 @@ Guide for coding agents (and people) working in this repo. Read this first.
 
 ## What this project is
 
-CS 224V project (Brooke Ballhaus, Riya Narain; mentor Vidhyakshaya Kannan). We study how context management affects long-horizon agents. The main testbed is CHI-Bench (https://github.com/actava-ai/chi-bench): long-horizon healthcare workflows over 20 simulated apps and a 1,279-document policy handbook. Its Marathon setting runs 25 tasks in one session, where the best reported agent drops from 28% to 3.8%. We compare production Codex with Codex using the lab's context management release, audit traces to separate context failures from planning failures, and then design a fix.
+CS 224V project (Brooke Ballhaus, Riya Narain; mentor Vidhyakshaya Kannan). We study how much of production Codex's failure on long-horizon healthcare work comes from lost context, and whether the lab's context management release or a prompt fix helps. Part one analyzes public CHI-Bench traces (`chibench/`, `reports/codex_failures.md`). Part two runs controlled head-to-head comparisons on our agentic mock EHR through the lab's Codex release (`ehr/`, `headtohead/`, `reports/headtohead_results.md`). Running CHI-Bench itself needs Anthropic and OpenAI API keys, which the project did not have.
 
-The `ehr/` mock EHR was our first agentic testbed. Our mentor pointed out that its tasks do not need long context (the agent can fetch exactly what it needs), so it is now a free sandbox for testing ideas, not the main testbed.
+Results so far are summarized in README.md. Update `reports/headtohead_results.md` when new runs finish.
 
 All patient data in this repo is synthetic. Do not add real patient data.
 

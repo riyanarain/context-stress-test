@@ -2,18 +2,24 @@
 
 CS 224V project by Brooke Ballhaus and Riya Narain. Mentor: Vidhyakshaya Kannan.
 
-Agents can only use what is in their context, and context management policies such as truncation, summarization, and compaction each lose information in different ways. These losses matter most in long-horizon work. We study this on CHI-Bench, a benchmark of long-horizon healthcare workflows across 20 simulated apps and a 1,279-document policy handbook. In its Marathon setting, where 25 tasks run in one session, the best reported agent drops from 28% to 3.8%. We compare production Codex with Codex using our mentor lab's context management release, audit traces to separate context failures from planning failures, and design a fix for the most common one.
+Agents can only use what is in their context, and context management policies such as truncation, summarization, and compaction each lose information in different ways. We ask how much of production Codex's failure on long-horizon healthcare work comes from lost context, and whether the lab's context management release or a simple prompt fix helps.
 
 See [AGENTS.md](AGENTS.md) for setup, commands, and repo details.
 
-## Main testbed: CHI-Bench
+## Findings so far
 
-- `chibench/` has setup and run scripts, three run configs (a 3-task smoke test, one 25-task domain, one Marathon session), a cost estimator, and a trace audit that works on any CHI-Bench trial folder.
-- [reports/chibench_public.md](reports/chibench_public.md) audits the 1,375 public leaderboard trials. Within the same task and harness, trials that loaded more context passed more often, and how much Codex truncated did not predict failure. Single tasks peak around 120K to 230K prompt tokens. This suggests context is not yet the bottleneck in single tasks, which is why we focus on Marathon sessions.
+1. **Where production Codex breaks on CHI-Bench** ([reports/codex_failures.md](reports/codex_failures.md)). Across 250 public leaderboard trials, production Codex passed 22%. Failures fall into six categories, led by wrong decisions and unfinished workflows. Codex truncated tool outputs in 224 of 250 trials and never went back to 45% of what it cut, and within the same task, trials with truncated clinical evidence passed 29 points less often.
+2. **Controlled head-to-head runs** ([reports/headtohead_results.md](reports/headtohead_results.md)). On our agentic EHR, production Codex solved single tasks, 8-task marathons, and marathons with session notes perfectly, and it paged back after truncation whenever the tools allowed. It failed only when a needed fact sat in a truncated output with no way back (ordering amoxicillin for patients with a buried penicillin allergy). The lab's release never made a wrong decision when it finished but crashed in several runs. Our verify-before-finishing prompt cost up to 2x the tool calls with an inconsistent effect.
+3. **Conclusion so far.** Lost context explains some failures, mostly when information cannot be re-accessed, but not the bulk of CHI-Bench failures, which look like domain reasoning and process errors.
 
-## Sandbox: agentic mock EHR
+## Testbeds and tools
 
-Our first agentic testbed, now a free sandbox for testing ideas: an electronic health record system built on Synthea synthetic patients (no real patient data). The agent works through tools: reading labs, medications, encounters, allergies, and a clinician inbox, and holding or ordering medications, scheduling appointments, messaging clinicians, and cancelling earlier actions. It is graded on the final state of the system.
+- `chibench/`: CHI-Bench setup and run configs, a trace audit for any CHI-Bench trial folder, and the production Codex failure analysis. Running CHI-Bench itself needs Anthropic and OpenAI API keys, which this project did not have; the analysis uses the public leaderboard traces.
+- `ehr/` and `headtohead/`: an agentic mock EHR served over MCP, task families with controlled difficulty (up to long charts without paging), CHI-Bench-style marathons with session notes, and a runner that drives the lab's Codex release on it.
+
+## The agentic mock EHR
+
+An electronic health record system built on Synthea synthetic patients (no real patient data). The agent works through tools: reading labs, medications, encounters, allergies, and a clinician inbox, and holding or ordering medications, scheduling appointments, messaging clinicians, and cancelling earlier actions. It is graded on the final state of the system.
 
 Four task families each vary one difficulty factor at three levels, with the environment size held about constant (8 patients, about 55K to 75K tokens):
 
