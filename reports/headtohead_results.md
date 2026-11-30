@@ -17,6 +17,7 @@ Conditions:
 | Hard marathon with session notes | 8 of 8 (138 calls, 230 s) | 8 of 8 (127 calls, 503 s), after one crash | 8 of 8 (157 calls, 375 s) | not run |
 | Long charts with paging (level 3), 5 tasks | 5 of 5 | 5 of 5 | 5 of 5 | not run |
 | Long charts without paging (level 4), 20 tasks | 19 of 20 (45 calls per task) | 19 of 19 completed, 1 crash (42 calls) | 17 of 20 (86 calls) | 20 of 20 (41 calls, about 30 s per task) |
+| Three 8-task marathons, long charts, no paging, session notes, 40 patients each | 24 of 24 tasks (138 calls, 232 s per marathon) | 20 of 24: two perfect, one crash at 4 of 8 (a perfect run took 743 s) | 23 of 24 (199 calls, 293 s) | 24 of 24 (141 calls, 222 s) |
 | 16-task marathon, long charts, no paging, session notes, 80 patients | 13 of 16 tasks (290 calls, 426 s) | 14 of 16 (297 calls, 664 s), after one crash | 15 of 16 (378 calls, 553 s) | 16 of 16 (272 calls, 418 s) |
 
 The pilot ran out of ChatGPT quota partway through (the account was on the Free plan), so not every task finished; all that did scored 1.00.
@@ -32,7 +33,7 @@ The pilot ran out of ChatGPT quota partway through (the account was on the Free 
 
 ## Limits
 
-- Small samples: one run per condition for each marathon, and 20 tasks at level 4. The gaps between conditions are not statistically meaningful yet.
+- Small samples: one 16-task marathon per condition (two more are running), three 8-task level-4 marathons, and 20 single tasks at level 4. The gaps between conditions are not statistically meaningful yet.
 - One model per experiment, synthetic patients, and tasks we designed.
 - The lab's release crashed in several runs, so its numbers cover fewer completed runs.
 
