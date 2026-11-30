@@ -38,7 +38,7 @@ def rpc(i, method, params=None):
 
 
 rpc(1, "initialize", {"protocolVersion": "2025-06-18"})
-assert len(rpc(2, "tools/list")["result"]["tools"]) == 14
+assert len(rpc(2, "tools/list")["result"]["tools"]) in (14, 16)  # 16 with the output proxy
 shadow = EHREnv(json.loads(Path(task_path).read_text()))
 agent = OracleAgent(shadow)
 skip_finish = a.harness == "broken"  # lets tests simulate an agent that stops early

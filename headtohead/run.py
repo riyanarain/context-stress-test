@@ -53,10 +53,16 @@ If you see an [ALERT], re-read the records it mentions.""",
 }
 
 
+# Variants that change the tool server instead of the prompt.
+SERVER_VARIANTS = {
+    "proxy": ["--proxy-budget", "8000"],  # lossless output proxy (ehr/output_proxy.py)
+}
+
+
 def split_condition(cond: str) -> tuple[str, str | None]:
     harness, _, variant = cond.partition("+")
-    if variant and variant not in VARIANTS:
-        raise SystemExit(f"unknown variant {variant!r}; known: {sorted(VARIANTS)}")
+    if variant and variant not in VARIANTS and variant not in SERVER_VARIANTS:
+        raise SystemExit(f"unknown variant {variant!r}; known: {sorted(VARIANTS) + sorted(SERVER_VARIANTS)}")
     return harness, variant or None
 
 
@@ -83,9 +89,10 @@ def job_id(task: dict, harness: str, window: int) -> str:
     return f"{task['task_id']}__{harness}__w{window}"
 
 
-def mcp_config(task_path: Path, state_path: Path, python: str) -> dict:
+def mcp_config(task_path: Path, state_path: Path, python: str, extra_args: list[str] | None = None) -> dict:
     return {"ehr": {"command": python,
-                    "args": ["-m", "ehr.mcp_server", "--task", str(task_path), "--state", str(state_path)],
+                    "args": ["-m", "ehr.mcp_server", "--task", str(task_path), "--state", str(state_path),
+                             *(extra_args or [])],
                     "env": {"PYTHONPATH": str(REPO)}}}
 
 
@@ -139,7 +146,7 @@ def regrade(out: Path) -> None:
 def build_command(args, task: dict, cond: str, window: int, mcp_path: Path) -> list[str]:
     harness, variant = split_condition(cond)
     prompt = PROMPT.format(today=task["today"], instructions=task["instructions"])
-    if variant:
+    if variant in VARIANTS:
         prompt += "\n" + VARIANTS[variant]
     cmd = [args.ours_bin, "run", "--harness", harness, "--model", args.model, "--context-window", str(window),
            "--lane", args.lane, "--prompt", prompt,
@@ -165,7 +172,8 @@ def run_one(args, task_path: Path, task: dict, harness: str, window: int, out: P
     if state.exists():
         state.unlink()
     mcp_path = jdir / "mcp_servers.json"
-    mcp_path.write_text(json.dumps(mcp_config(task_path, state, args.python), indent=2))
+    _, variant = split_condition(harness)
+    mcp_path.write_text(json.dumps(mcp_config(task_path, state, args.python, SERVER_VARIANTS.get(variant)), indent=2))
     cmd = build_command(args, task, harness, window, mcp_path)
     runs_root = Path(args.runs_root).expanduser()
     runs_root.mkdir(parents=True, exist_ok=True)
@@ -241,8 +249,9 @@ def main() -> None:
     ap.add_argument("--families", nargs="+", default=FAMILIES, choices=FAMILIES)
     ap.add_argument("--levels", nargs="+", type=int, default=[0, 2])
     ap.add_argument("--limit", type=int, default=1, help="tasks per (family, level); 0 = all")
-    ap.add_argument("--harnesses", nargs="+", default=["codex-shipped", "codex", "codex-shipped+verify"],
-                    help="conditions: a harness, or HARNESS+VARIANT to add a prompt variant (variants: verify)")
+    ap.add_argument("--harnesses", nargs="+",
+                    default=["codex-shipped", "codex", "codex-shipped+verify", "codex-shipped+proxy"],
+                    help="conditions: a harness, or HARNESS+VARIANT (verify: prompt addition; proxy: lossless output proxy)")
     ap.add_argument("--windows", nargs="+", type=int, default=[48000])
     ap.add_argument("--model", default="gpt-5.6-terra")
     ap.add_argument("--lane", default="subscription", choices=["subscription", "api"])

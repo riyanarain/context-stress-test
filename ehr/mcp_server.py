@@ -19,19 +19,20 @@ import sys
 from pathlib import Path
 
 from ehr.env import EHREnv, tool_specs
+from ehr.output_proxy import PROXY_TOOL_SPECS, PROXY_TOOLS, OutputProxy
 
 PROTOCOL_DEFAULT = "2025-06-18"
 
 
-def tool_list(task: dict | None = None) -> list[dict]:
+def tool_list(task: dict | None = None, proxy: bool = False) -> list[dict]:
     return [
         {"name": n, "description": d,
          "inputSchema": {"type": "object", "properties": props, "required": req}}
-        for n, d, props, req in tool_specs(task)
+        for n, d, props, req in list(tool_specs(task)) + (PROXY_TOOL_SPECS if proxy else [])
     ]
 
 
-def save_state(env: EHREnv, path: Path) -> None:
+def save_state(env: EHREnv, path: Path, proxy: OutputProxy | None = None) -> None:
     state = {
         "task_id": env.task["task_id"],
         "patients": env.patients,  # includes observations added by fired events
@@ -41,13 +42,25 @@ def save_state(env: EHREnv, path: Path) -> None:
         "done": env.done,
         "n_calls": env.n_calls,
         "call_log": env.call_log,
+        "stored_outputs": proxy.store if proxy else {},
     }
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state))
     tmp.replace(path)
 
 
-def handle(env: EHREnv, state_path: Path, msg: dict) -> dict | None:
+def call_tool(env: EHREnv, proxy: OutputProxy | None, name: str, args: dict) -> str:
+    if proxy and name in PROXY_TOOLS:
+        out = proxy.call(name, args)
+        env.n_calls += 1
+        env.call_log.append({"tool": name, "args": args})
+        alerts = env._advance_events(name, args)  # proxy reads count as calls for timed events
+        return out + ("\n\n" + "\n".join(alerts) if alerts else "")
+    out = env.call(name, args)
+    return proxy.wrap(out) if proxy else out
+
+
+def handle(env: EHREnv, state_path: Path, msg: dict, proxy: OutputProxy | None = None) -> dict | None:
     method = msg.get("method")
     mid = msg.get("id")
     if mid is None:  # notification, e.g. notifications/initialized
@@ -57,11 +70,11 @@ def handle(env: EHREnv, state_path: Path, msg: dict) -> dict | None:
         result = {"protocolVersion": proto, "capabilities": {"tools": {"listChanged": False}},
                   "serverInfo": {"name": "mock-ehr", "version": "1.0"}}
     elif method == "tools/list":
-        result = {"tools": tool_list(env.task)}
+        result = {"tools": tool_list(env.task, proxy is not None)}
     elif method == "tools/call":
         p = msg.get("params") or {}
-        out = env.call(p.get("name", ""), p.get("arguments") or {})
-        save_state(env, state_path)
+        out = call_tool(env, proxy, p.get("name", ""), p.get("arguments") or {})
+        save_state(env, state_path, proxy)
         result = {"content": [{"type": "text", "text": out}], "isError": out.startswith("Error")}
     elif method == "ping":
         result = {}
@@ -83,16 +96,19 @@ def restore_state(env: EHREnv, state: dict) -> None:
     env.call_log = state.get("call_log", [])
 
 
-def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout) -> None:
+def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout, proxy_budget: int = 0) -> None:
     task = json.loads(Path(task_path).read_text())
     env = EHREnv(task)
+    proxy = OutputProxy(proxy_budget) if proxy_budget > 0 else None
     sp = Path(state_path)
     sp.parent.mkdir(parents=True, exist_ok=True)
     if sp.exists():
         prev = json.loads(sp.read_text())
         if prev.get("task_id") == task["task_id"]:
             restore_state(env, prev)
-    save_state(env, sp)
+            if proxy:
+                proxy.store.update(prev.get("stored_outputs") or {})
+    save_state(env, sp, proxy)
     for line in inp:
         line = line.strip()
         if not line:
@@ -102,7 +118,7 @@ def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout) -> Non
         except json.JSONDecodeError:
             continue
         msgs = msg if isinstance(msg, list) else [msg]
-        replies = [r for r in (handle(env, sp, m) for m in msgs) if r is not None]
+        replies = [r for r in (handle(env, sp, m, proxy) for m in msgs) if r is not None]
         for r in replies:
             out.write(json.dumps(r) + "\n")
         out.flush()
@@ -112,8 +128,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--task", required=True)
     ap.add_argument("--state", required=True)
+    ap.add_argument("--proxy-budget", type=int, default=0,
+                    help="store tool outputs longer than this many characters and return a handle (0 = off)")
     args = ap.parse_args()
-    serve(args.task, args.state)
+    serve(args.task, args.state, proxy_budget=args.proxy_budget)
 
 
 if __name__ == "__main__":

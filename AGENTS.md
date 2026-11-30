@@ -86,7 +86,7 @@ python -m headtohead.run --levels 0 2 --limit 1 --windows 48000 --workers 2 --ou
 python -m headtohead.run --report runs/h2h_pilot
 ```
 
-Defaults: model gpt-5.6-terra, ChatGPT subscription lane, 48K window, and three conditions: `codex-shipped` (production), `codex` (the lab's release), and `codex-shipped+verify` (production plus our verify-before-finishing prompt, fixes B and C). `ours` writes its run folders to `~/ours-work/runs`; our results and per-run logs go to `runs/` (gitignored). Reruns skip completed runs. A run that ends with `usage_limit` means the ChatGPT quota ran out; wait and rerun.
+Defaults: model gpt-5.6-terra, ChatGPT subscription lane, 48K window, and four conditions: `codex-shipped` (production), `codex` (the lab's release), `codex-shipped+verify` (production plus our verify-before-finishing prompt, fixes B and C), and `codex-shipped+proxy` (production behind the lossless output proxy, below). `ours` writes its run folders to `~/ours-work/runs`; our results and per-run logs go to `runs/` (gitignored). Reruns skip completed runs. A run that ends with `usage_limit` means the ChatGPT quota ran out; wait and rerun.
 
 ### Long charts (level 3)
 
@@ -204,3 +204,12 @@ Add a builder in `ehr/families.py` (use `select_patients` and `finalize`), its r
 - Do not add AI tools as commit authors or co-authors (no Co-Authored-By trailers).
 - Do not commit the mentor lab's paper (under submission) or their Codex library build. Reference them only in private notes.
 - Plain, short prose in docs. No em dashes.
+
+## Fix 2: lossless output proxy
+
+`ehr/output_proxy.py`, turned on with `python -m ehr.mcp_server ... --proxy-budget 8000` and in the runner as condition `codex-shipped+proxy`. When a tool result is longer than the budget (in characters), the server stores the full text under a handle (OUT-1, OUT-2, ...) and returns only its first lines, plus a note with the line count and how to get the rest. Two extra tools read it back: `search_output(handle, query)` returns matching lines with one line of context, and `read_output(handle, offset, limit)` returns a range of lines. Event alerts are never hidden. Stored outputs are saved in the state file, so they survive the server restarts between marathon messages. The prompt is unchanged, and grading ignores the proxy tools. The idea: the harness never has to truncate a tool result, so nothing becomes unrecoverable. Tests: `tests/test_proxy.py`.
+
+```
+python -m headtohead.run --tasks data/ehr_l4/tasks --levels 4 --limit 0 --workers 1 --model gpt-6-luna --harnesses codex-shipped+proxy --out runs/h2h_l4
+python -m headtohead.run --tasks data/ehr_l4_long/marathon --levels 4 --limit 0 --workers 1 --model gpt-6-luna --harnesses codex-shipped+proxy --out runs/h2h_l4_long
+```
