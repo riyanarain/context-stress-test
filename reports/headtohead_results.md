@@ -17,7 +17,7 @@ Conditions:
 | Hard marathon with session notes | 8 of 8 (138 calls, 230 s) | 8 of 8 (127 calls, 503 s), after one crash | 8 of 8 (157 calls, 375 s) | not run |
 | Long charts with paging (level 3), 5 tasks | 5 of 5 | 5 of 5 | 5 of 5 | not run |
 | Long charts without paging (level 4), 20 tasks | 19 of 20 (45 calls per task) | 19 of 19 completed, 1 crash (42 calls) | 17 of 20 (86 calls) | 20 of 20 (41 calls, about 30 s per task) |
-| 16-task marathon, long charts, no paging, session notes, 80 patients | 13 of 16 tasks (290 calls, 426 s) | 14 of 16 (297 calls, 664 s), after one crash | 15 of 16 (378 calls, 553 s) | pending |
+| 16-task marathon, long charts, no paging, session notes, 80 patients | 13 of 16 tasks (290 calls, 426 s) | 14 of 16 (297 calls, 664 s), after one crash | 15 of 16 (378 calls, 553 s) | 16 of 16 (272 calls, 418 s) |
 
 The pilot ran out of ChatGPT quota partway through (the account was on the Free plan), so not every task finished; all that did scored 1.00.
 
@@ -27,7 +27,7 @@ The pilot ran out of ChatGPT quota partway through (the account was on the Free 
 2. **Failures appear when needed information only arrives in a truncated output with no way back.** At level 4, every failure was the same: amoxicillin ordered for a patient whose penicillin allergy note sat in the middle of a roughly 28K-token chart. This matches the CHI-Bench evidence, where truncated clinical evidence that was never revisited went with lower pass rates.
 3. **The lab's release never made a wrong decision when it finished, but it was less reliable.** It crashed in 4 runs (for example `TypeError: unhashable type: 'list'` inside the runner) and took about 1.5 to 2.5 times as long as production. On a rerun it finished the 16-task marathon with 14 of 16 tasks correct, between production (13) and the verify prompt (15), using about as many tool calls as production.
 4. **Our verify prompt is not a reliable fix.** It cost 1.3 to 2 times as many tool calls. Its effect was inconsistent: worse on level-4 single tasks (17 of 20 against 19 of 20) and better on the 16-task marathon (15 of 16 against 13 of 16). A prompt cannot recover information the harness has already dropped.
-5. **The output proxy fixed the level-4 failure without extra cost.** It solved all 20 level-4 tasks with the fewest tool calls of any condition (41 per task, against 45 for production). Because the full output stays on the server, nothing the agent needs becomes unrecoverable, and because each result is short, the harness never truncates it. The gap over production is one task, so more runs are needed.
+5. **The output proxy fixed the level-4 failure without extra cost.** It solved all 20 level-4 tasks and all 16 marathon tasks, with the fewest tool calls of any condition (41 per task against 45 for production; 272 against 290 on the marathon) and about the same time as production. Because the full output stays on the server, nothing the agent needs becomes unrecoverable, and because each result is short, the harness never truncates it. The gap over production is one task on single tasks and three on the marathon, from one marathon run, so more runs are needed.
 6. **Context loss explains some failures, not most.** Production Codex fails 78% of CHI-Bench trials, mostly through wrong decisions and unfinished workflows. In our controlled setting it rarely failed unless information was truly unrecoverable. Context management matters at the margin, but the bulk of CHI-Bench failures look like domain reasoning and process errors.
 
 ## Limits
