@@ -31,6 +31,21 @@ The pilot ran out of ChatGPT quota partway through (the account was on the Free 
 5. **The output proxy fixed the level-4 failure without extra cost.** It solved all 20 level-4 tasks and all 48 tasks across three 16-task marathons, the only condition with no errors, using the same or fewer tool calls as production. On the 16-task marathons, the gap over production and the lab's release (48 of 48 against 42 of 48) gives p = 0.03 by Fisher's exact test, and the gap over the verify prompt (45 of 48) gives p = 0.24. Tasks within one marathon are not independent, so these p-values are rough. Because the full output stays on the server, nothing the agent needs becomes unrecoverable, and because each result is short, the harness never truncates it. On 8-task marathons, where production made no errors, the proxy matched it at the same cost.
 6. **Context loss explains some failures, not most.** Production Codex fails 78% of CHI-Bench trials, mostly through wrong decisions and unfinished workflows. In our controlled setting it rarely failed unless information was truly unrecoverable. Context management matters at the margin, but the bulk of CHI-Bench failures look like domain reasoning and process errors.
 
+## Why each condition missed ([headtohead_breakdown.md](headtohead_breakdown.md))
+
+Every missed subtask or task across the level-4 runs, by cause (gpt-6-luna):
+
+| Condition | Buried allergy | Session note forgotten | Crash or unfinished | Total |
+|---|---|---|---|---|
+| Production | 4 | 3 | 0 | 7 |
+| Production + verify | 4 | 3 | 0 | 7 |
+| Lab's release | 3 | 4 | 4 | 11 |
+| Production + proxy | 0 | 0 | 0 | 0 |
+
+- Every session-note miss was the same note: book diabetes follow-ups as annual wellness visits, given in task 3 and needed in later tasks. The other two notes were never missed.
+- The proxy also removed the session-note misses, which it was not designed for. Because long results come back as short previews, the conversation stays smaller, so less of it is compacted and the early note survives. This is a second way the proxy helps.
+- The proxy used only `search_output`, never `read_output`. On single tasks it searched every chart at least once (8 searches for 8 patients in 14 of 20 runs).
+
 ## Limits
 
 - Small samples: three 16-task and three 8-task level-4 marathons per condition, and 20 single tasks at level 4. The gaps between conditions are not statistically meaningful yet.
