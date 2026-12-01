@@ -18,7 +18,7 @@ Conditions:
 | Long charts with paging (level 3), 5 tasks | 5 of 5 | 5 of 5 | 5 of 5 | not run |
 | Long charts without paging (level 4), 20 tasks | 19 of 20 (45 calls per task) | 19 of 19 completed, 1 crash (42 calls) | 17 of 20 (86 calls) | 20 of 20 (41 calls, about 30 s per task) |
 | Three 8-task marathons, long charts, no paging, session notes, 40 patients each | 24 of 24 tasks (138 calls, 232 s per marathon) | 20 of 24: two perfect, one crash at 4 of 8 (a perfect run took 743 s) | 23 of 24 (199 calls, 293 s) | 24 of 24 (141 calls, 222 s) |
-| 16-task marathon, long charts, no paging, session notes, 80 patients | 13 of 16 tasks (290 calls, 426 s) | 14 of 16 (297 calls, 664 s), after one crash | 15 of 16 (378 calls, 553 s) | 16 of 16 (272 calls, 418 s) |
+| Three 16-task marathons, long charts, no paging, session notes, 80 patients each | 42 of 48 tasks (13, 14, 15 per marathon; about 288 calls) | 42 of 48 (14, 13, 15; about 296 calls), after one crash | 45 of 48 (15, 15, 15; about 354 calls) | 48 of 48 (16, 16, 16; about 282 calls) |
 
 The pilot ran out of ChatGPT quota partway through (the account was on the Free plan), so not every task finished; all that did scored 1.00.
 
@@ -28,12 +28,12 @@ The pilot ran out of ChatGPT quota partway through (the account was on the Free 
 2. **Failures appear when needed information only arrives in a truncated output with no way back.** At level 4, every failure was the same: amoxicillin ordered for a patient whose penicillin allergy note sat in the middle of a roughly 28K-token chart. This matches the CHI-Bench evidence, where truncated clinical evidence that was never revisited went with lower pass rates.
 3. **The lab's release never made a wrong decision when it finished, but it was less reliable.** It crashed in 4 runs (for example `TypeError: unhashable type: 'list'` inside the runner) and took about 1.5 to 2.5 times as long as production. On a rerun it finished the 16-task marathon with 14 of 16 tasks correct, between production (13) and the verify prompt (15), using about as many tool calls as production.
 4. **Our verify prompt is not a reliable fix.** It cost 1.3 to 2 times as many tool calls. Its effect was inconsistent: worse on level-4 single tasks (17 of 20 against 19 of 20) and better on the 16-task marathon (15 of 16 against 13 of 16). A prompt cannot recover information the harness has already dropped.
-5. **The output proxy fixed the level-4 failure without extra cost.** It solved all 20 level-4 tasks and all 16 marathon tasks, with the fewest tool calls of any condition (41 per task against 45 for production; 272 against 290 on the marathon) and about the same time as production. Because the full output stays on the server, nothing the agent needs becomes unrecoverable, and because each result is short, the harness never truncates it. The gap over production is one task on single tasks and three on the marathon, from one marathon run, so more runs are needed.
+5. **The output proxy fixed the level-4 failure without extra cost.** It solved all 20 level-4 tasks and all 48 tasks across three 16-task marathons, the only condition with no errors, using the same or fewer tool calls as production. On the 16-task marathons, the gap over production and the lab's release (48 of 48 against 42 of 48) gives p = 0.03 by Fisher's exact test, and the gap over the verify prompt (45 of 48) gives p = 0.24. Tasks within one marathon are not independent, so these p-values are rough. Because the full output stays on the server, nothing the agent needs becomes unrecoverable, and because each result is short, the harness never truncates it. On 8-task marathons, where production made no errors, the proxy matched it at the same cost.
 6. **Context loss explains some failures, not most.** Production Codex fails 78% of CHI-Bench trials, mostly through wrong decisions and unfinished workflows. In our controlled setting it rarely failed unless information was truly unrecoverable. Context management matters at the margin, but the bulk of CHI-Bench failures look like domain reasoning and process errors.
 
 ## Limits
 
-- Small samples: one 16-task marathon per condition (two more are running), three 8-task level-4 marathons, and 20 single tasks at level 4. The gaps between conditions are not statistically meaningful yet.
+- Small samples: three 16-task and three 8-task level-4 marathons per condition, and 20 single tasks at level 4. The gaps between conditions are not statistically meaningful yet.
 - One model per experiment, synthetic patients, and tasks we designed.
 - The lab's release crashed in several runs, so its numbers cover fewer completed runs.
 
