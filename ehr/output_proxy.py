@@ -6,56 +6,378 @@ rest. Two extra tools read stored outputs back: search_output finds lines that
 contain some text, and read_output returns a range of lines. Nothing is lost,
 and the agent's harness never has to truncate a tool result, so this works
 with any agent, including production Codex.
+
+Version 2 (v2=True) adds three things, each behind an option so the original
+behavior stays reproducible:
+
+- Every tool result is stored, not only long ones. Short results are still
+  shown in full; the copy just makes them searchable after the agent's history
+  is compacted.
+- list_outputs lists every handle with a short label (tool, patient, record
+  count, date range), and search_output's handle is optional: without one it
+  searches every stored output and labels each hit with its handle.
+- search selects how search_output matches (see SEARCH_METHODS). synonyms adds
+  a small medical synonym table, and toc adds a model-free table of contents
+  to the note on long outputs.
+
+Every result the proxy returns fits in the budget, so the harness never
+truncates proxy output.
 """
 
 from __future__ import annotations
 
-PROXY_TOOL_SPECS = [
-    ("search_output", "Search a stored tool output for lines containing some text (case-insensitive). "
-     "Returns matching lines with their line numbers and one line of context.",
-     {"handle": {"type": "string"}, "query": {"type": "string"}}, ["handle", "query"]),
-    ("read_output", "Read a range of lines from a stored tool output.",
-     {"handle": {"type": "string"}, "offset": {"type": "integer", "description": "first line, starting at 0"},
-      "limit": {"type": "integer"}}, ["handle"]),
-]
-PROXY_TOOLS = {name for name, *_ in PROXY_TOOL_SPECS}
+import math
+import re
+from collections import Counter
+
 ALERT_SEP = "\n\n[ALERT]"
+
+# How search_output matches. literal is the original behavior.
+#   literal  one case-insensitive substring; matching lines with one line of context
+#   terms    several substrings joined by commas, "|" or OR; a line matches any of them
+#   fuzzy    as terms, but word by word after normalization: punctuation ignored, light
+#            stemming (allergy, allergies and allergic match), and small typos (one edit
+#            for words of 5 to 7 letters, two for 8 or more)
+#   records  fuzzy matching, but returns whole records (an encounter with its note, one lab
+#            result, one medication) instead of lines; optional filter, since, until, sort
+#   bm25     ranks records from every searched output by BM25 over stemmed words (typo
+#            neighbors count at reduced weight) and returns the top_k best (default 8 for
+#            one handle, 24 across all outputs)
+SEARCH_METHODS = ["literal", "terms", "fuzzy", "records", "bm25"]
+
+# Small, hand-written medical synonym and drug-class table used when synonyms=True.
+# Keys are lowercase query words; values are what a query for that word also finds.
+# It is deliberately short: drug classes and abbreviations that matter for this EHR's
+# task rules (penicillin allergy, lisinopril and potassium, A1c, strep), not a general
+# vocabulary. Expansion is one way (a penicillin query finds amoxicillin, but an
+# amoxicillin query does not find every penicillin), except for abbreviations.
+SYNONYMS: dict[str, list[str]] = {
+    "penicillin": ["pcn", "penicillin-class", "amoxicillin", "ampicillin", "augmentin", "piperacillin",
+                   "nafcillin", "dicloxacillin", "oxacillin", "beta-lactam"],
+    "pcn": ["penicillin"],
+    "amoxicillin": ["amoxil", "augmentin"],
+    "cephalosporin": ["cephalexin", "keflex", "cefazolin", "ceftriaxone", "cefdinir"],
+    "sulfa": ["sulfonamide", "sulfamethoxazole", "bactrim", "tmp-smx"],
+    "lisinopril": ["ace inhibitor", "acei"],
+    "potassium": ["hyperkalemia", "hypokalemia"],
+    "a1c": ["hba1c", "hemoglobin a1c", "glycated hemoglobin"],
+    "hba1c": ["a1c"],
+    "diabetes": ["diabetic", "t2dm", "dm2"],
+    "hypertension": ["htn", "high blood pressure"],
+    "htn": ["hypertension"],
+    "strep": ["streptococcal", "pharyngitis"],
+}
+
+STOPWORDS = set("""a an and are as at be by for from has have in into is it of on or the to with was were
+this that these those not no any all patient patients""".split())
+
+_TOKEN = re.compile(r"[a-z0-9]+")
+_DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+_SPLIT_TERMS = re.compile(r"\s*(?:,|;|\||\bOR\b)\s*", re.IGNORECASE)
+_SUFFIXES = ("ations", "ation", "ically", "ical", "ings", "ing", "ies", "ied", "ic", "es", "ed", "ly", "s", "y", "e")
+
+
+def stem(word: str) -> str:
+    """Light suffix stripping, so allergy, allergies and allergic all give 'allerg'."""
+    if not word.isalpha() or len(word) <= 4:
+        return word
+    for suf in _SUFFIXES:
+        if word.endswith(suf) and len(word) - len(suf) >= 4:
+            return word[: -len(suf)]
+    return word
+
+
+def words(text: str) -> list[str]:
+    return _TOKEN.findall(text.lower())
+
+
+def stems(text: str) -> list[str]:
+    return [stem(w) for w in words(text)]
+
+
+def max_edits(term: str) -> int:
+    if not term.isalpha():
+        return 0
+    return 2 if len(term) >= 8 else 1 if len(term) >= 5 else 0
+
+
+def within(a: str, b: str, k: int) -> bool:
+    """Levenshtein distance between a and b is at most k."""
+    if a == b:
+        return True
+    if k == 0 or abs(len(a) - len(b)) > k:
+        return False
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i] + [0] * len(b)
+        for j, cb in enumerate(b, 1):
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb))
+        if min(cur) > k:
+            return False
+        prev = cur
+    return prev[-1] <= k
+
+
+def split_records(text: str) -> tuple[list[str], list[tuple[int, list[str]]]]:
+    """(preamble lines, records). A record is a line that does not start with whitespace
+    plus the indented lines after it (an encounter and its note). A first line ending in
+    ':' (every EHR tool's header, like 'Encounters for P0001 (412):') is the preamble."""
+    lines = text.splitlines()
+    pre: list[str] = []
+    start = 0
+    if lines and lines[0].rstrip().endswith(":"):
+        pre, start = [lines[0]], 1
+    recs: list[tuple[int, list[str]]] = []
+    for i in range(start, len(lines)):
+        line = lines[i]
+        if recs and line[:1].isspace():
+            recs[-1][1].append(line)
+        elif line.strip():
+            recs.append((i, [line]))
+    return pre, recs
+
+
+def record_date(rec_lines: list[str]) -> str:
+    m = _DATE.search(rec_lines[0]) if rec_lines else None
+    return m.group(1) if m else ""
+
+
+def record_type(first_line: str) -> str:
+    """A record's kind from its double-space separated fields: the first field that is not an
+    ID or a date, plus the next one when the first is a single lowercase word (an encounter class)."""
+    fields = [f.strip() for f in re.split(r"\s{2,}", first_line.strip()) if f.strip()]
+    rest = [f for f in fields if not _DATE.fullmatch(f) and not re.fullmatch(r"[A-Z]{1,4}\d+", f)
+            and not f.startswith(("NEW", "provider", "reason:", "prescriber", "started", "from"))]
+    if not rest:
+        return ""
+    if len(rest) > 1 and re.fullmatch(r"[a-z]+", rest[0]):
+        return f"{rest[0]} {rest[1]}"
+    return rest[0]
+
+
+def table_of_contents(text: str, max_chars: int = 900) -> str:
+    """Model-free summary of a stored output: record count, date range, most common record
+    kinds, and rare words (in at most two records), preferring words from free-text lines."""
+    _, recs = split_records(text)
+    if not recs:
+        return ""
+    dates = sorted(d for d in (record_date(r) for _, r in recs) if d)
+    kinds = Counter(k for k in (record_type(r[0]) for _, r in recs) if k)
+    df: Counter = Counter()
+    free: set[str] = set()
+    first_seen: dict[str, int] = {}
+    for n, (_, r) in enumerate(recs):
+        seen = set()
+        for li, line in enumerate(r):
+            for w in words(line):
+                if len(w) < 4 or not w.isalpha() or w in STOPWORDS:
+                    continue
+                seen.add(w)
+                first_seen.setdefault(w, n)
+                if li > 0:
+                    free.add(w)
+        df.update(seen)
+    rare = [w for w, c in df.items() if c <= 2]
+    rare.sort(key=lambda w: (w not in free, df[w], first_seen[w]))
+    parts = [f"{len(recs)} records"]
+    if dates:
+        parts.append(f"dates {dates[0]} to {dates[-1]}")
+    if kinds:
+        parts.append("most common: " + ", ".join(f"{k} ({c})" for k, c in kinds.most_common(5)))
+    if rare:
+        parts.append("rare words: " + ", ".join(rare[:15]))
+    out = "Contents: " + "; ".join(parts) + "."
+    return out if len(out) <= max_chars else out[: max_chars - 4] + "...]"
 
 
 class OutputProxy:
-    def __init__(self, budget_chars: int = 8000, store: dict | None = None):
+    def __init__(self, budget_chars: int = 8000, store: dict | None = None, v2: bool = False,
+                 search: str = "literal", synonyms: bool = False, toc: bool = False, top_k: int = 8,
+                 top_k_all: int = 24):
+        if search not in SEARCH_METHODS:
+            raise ValueError(f"unknown search method {search!r}; known: {SEARCH_METHODS}")
         self.budget = budget_chars
         self.store: dict[str, str] = store if store is not None else {}
+        self.meta: dict[str, dict] = {}  # handle -> {"tool", "args", "label"}
+        self.v2 = v2
+        self.method = search
+        self.synonyms = synonyms
+        self.toc = toc
+        self.top_k = top_k  # bm25 results for one handle
+        self.top_k_all = top_k_all  # bm25 results when searching every stored output
+        self._records: dict[str, tuple] = {}  # handle -> split_records cache
 
-    def _fit(self, lines: list[str], start: int = 0) -> tuple[list[str], int]:
+    # ------------------------------------------------------------ tool specs
+    def tool_specs(self) -> list[tuple]:
+        return proxy_tool_specs(self.v2, self.method, self.synonyms)
+
+    # ------------------------------------------------------------ storing
+    def _fit(self, lines: list[str], start: int = 0, budget: int | None = None) -> tuple[list[str], int]:
         """As many lines from start as fit in the budget (at least one)."""
+        budget = self.budget if budget is None else budget
         out, used = [], 0
         for line in lines[start:]:
-            if out and used + len(line) + 1 > self.budget:
+            if out and used + len(line) + 1 > budget:
                 break
             out.append(line)
             used += len(line) + 1
         return out, start + len(out)
 
-    def wrap(self, text: str) -> str:
+    def _label(self, tool: str | None, args: dict | None, body: str) -> str:
+        args = args or {}
+        bits = [tool or (body.splitlines()[0][:60] if body else "output")]
+        for k in ("patient_id", "test_name", "provider_id"):
+            if args.get(k):
+                bits.append(str(args[k]).strip())
+        pre, recs = self._split(body)
+        label = " ".join(bits)
+        if pre:  # a record list with a header line, like every EHR list tool
+            dates = sorted(d for d in (record_date(r) for _, r in recs) if d)
+            label += f", {len(recs)} records"
+            if dates:
+                label += f", {dates[0]} to {dates[-1]}"
+        return label
+
+    def _split(self, body: str, handle: str | None = None):
+        if handle and handle in self._records:
+            return self._records[handle]
+        res = split_records(body)
+        if handle:
+            self._records[handle] = res
+        return res
+
+    def _put(self, body: str, tool: str | None, args: dict | None) -> str:
+        if self.v2:
+            for h, b in self.store.items():  # same text again: reuse its handle
+                if b == body:
+                    return h
+        handle = f"OUT-{len(self.store) + 1}"
+        self.store[handle] = body
+        if self.v2:
+            self.meta[handle] = {"tool": tool, "args": args or {}, "label": self._label(tool, args, body)}
+        return handle
+
+    def label(self, handle: str) -> str:
+        m = self.meta.get(handle)
+        if m and m.get("label"):
+            return m["label"]
+        first = self.store[handle].splitlines()[0] if self.store[handle] else ""
+        return first[:80]
+
+    def wrap(self, text: str, tool: str | None = None, args: dict | None = None) -> str:
         body, alerts = text, ""
         if ALERT_SEP in text:  # keep event alerts visible even when the body is stored
             i = text.index(ALERT_SEP)
             body, alerts = text[:i], text[i:]
         if len(body) <= self.budget:
+            if self.v2 and body.strip() and not body.startswith("Error"):
+                self._put(body, tool, args)  # shown in full; the copy keeps it searchable
             return text
-        handle = f"OUT-{len(self.store) + 1}"
-        self.store[handle] = body
+        handle = self._put(body, tool, args)
         lines = body.splitlines()
         fit, _ = self._fit(lines)
         end = max(1, int(len(fit) * 0.6))  # leave room for the note
         shown = fit[:end]
-        note = (f"\n[Output stored as {handle}: {len(lines)} lines, about {len(body) // 4:,} tokens. Only lines 0 to "
-                f"{end - 1} are shown. Use search_output with handle {handle} to find specific text, or read_output "
-                f"to read a range of lines.]")
+        if self.v2:
+            note = (f"\n[Output stored as {handle}: {len(lines)} lines, about {len(body) // 4:,} tokens. Only lines 0 to "
+                    f"{end - 1} are shown. Use search_output (with handle {handle}, or without a handle to search every "
+                    f"stored output) to find specific text, or read_output to read a range of lines.")
+            if self.toc:
+                contents = table_of_contents(body)
+                if contents:
+                    note += "\n" + contents
+            note += "]"
+        else:
+            note = (f"\n[Output stored as {handle}: {len(lines)} lines, about {len(body) // 4:,} tokens. Only lines 0 to "
+                    f"{end - 1} are shown. Use search_output with handle {handle} to find specific text, or read_output "
+                    f"to read a range of lines.]")
         return "\n".join(shown) + note + alerts
 
-    def search(self, args: dict) -> str:
+    # ------------------------------------------------------------ helpers
+    def _handle(self, args: dict, required: bool) -> str | None:
+        handle = str(args.get("handle") or "").strip().upper()
+        if not handle:
+            if required:
+                raise ValueError(f"handle is required; stored: {sorted(self.store, key=_handle_key)}")
+            return None
+        if handle not in self.store:
+            raise ValueError(f"no stored output {handle!r}; stored: {sorted(self.store, key=_handle_key)}")
+        return handle
+
+    def _cap(self, text: str) -> str:
+        if len(text) <= self.budget:
+            return text
+        tail = "\n[Result cut to fit the budget; narrow the query.]"
+        return text[: self.budget - len(tail)] + tail
+
+    def _emit(self, header: str, blocks: list[str], sep: str = "\n---\n", more_hint: str = "search a narrower query") -> str:
+        out, used = [header], len(header)
+        reserve = 120
+        for n, block in enumerate(blocks):
+            if used + len(sep) + len(block) > self.budget - reserve:
+                if n == 0:  # a single huge record: show its start
+                    block = block[: max(0, self.budget - reserve - used - len(sep))]
+                    out.append(block)
+                    n += 1
+                if n < len(blocks):
+                    out.append(f"[{len(blocks) - n} more matches not shown; {more_hint}.]")
+                break
+            out.append(block)
+            used += len(sep) + len(block)
+        return self._cap(sep.join(out))
+
+    # ------------------------------------------------------------ query parsing
+    def _expand_phrase(self, phrase: str) -> list[str]:
+        alts = [phrase]
+        if self.synonyms:
+            key = phrase.strip().lower()
+            alts += SYNONYMS.get(key, []) + SYNONYMS.get(stem(key), [])
+        return list(dict.fromkeys(alts))
+
+    def _parts(self, query: str) -> list[str]:
+        if self.method == "literal":
+            return [query]
+        return [p for p in _SPLIT_TERMS.split(query) if p.strip()]
+
+    def _word_alts(self, word: str) -> list[list[str]]:
+        """Alternatives for one query word; each alternative is a list of stems that must all appear."""
+        alts = [[stem(word)]]
+        if self.synonyms:
+            for syn in SYNONYMS.get(word, []) + SYNONYMS.get(stem(word), []):
+                toks = [stem(w) for w in words(syn)]
+                if toks:
+                    alts.append(toks)
+        out, seen = [], set()
+        for a in alts:
+            if tuple(a) not in seen:
+                seen.add(tuple(a))
+                out.append(a)
+        return out
+
+    def _fuzzy_parts(self, query: str) -> list[list[list[list[str]]]]:
+        """part -> words -> alternatives -> stems. A part matches a unit when every word has an
+        alternative whose stems all match the unit; a unit matches when any part matches."""
+        parts = []
+        for p in self._parts(query):
+            ws = [w for w in words(p) if w not in STOPWORDS] or words(p)
+            if ws:
+                parts.append([self._word_alts(w) for w in ws])
+        return parts
+
+    @staticmethod
+    def _matchset(term: str, vocab: set[str]) -> set[str]:
+        k = max_edits(term)
+        if k == 0:
+            return {term} & vocab
+        return {v for v in vocab if within(term, v, k)}
+
+    # ------------------------------------------------------------ search
+    @property
+    def original(self) -> bool:
+        """True for the first version's settings, whose outputs must stay byte-identical."""
+        return not self.v2 and self.method == "literal" and not self.synonyms
+
+    def _search_v1(self, args: dict) -> str:
         handle = str(args.get("handle", "")).strip().upper()
         query = str(args.get("query", "")).strip().lower()
         if handle not in self.store:
@@ -77,10 +399,167 @@ class OutputProxy:
             used += len(text)
         return "\n---\n".join(out)
 
+    def search(self, args: dict) -> str:
+        if self.original:
+            return self._search_v1(args)
+        handle = self._handle(args, required=not self.v2)
+        query = str(args.get("query") or "").strip()
+        handles = [handle] if handle else sorted(self.store, key=_handle_key)
+        if not handles:
+            return "No stored outputs yet."
+        has_filters = any(args.get(k) for k in ("filter", "since", "until"))
+        if not query and not (self.method in ("records", "bm25") and has_filters):
+            raise ValueError("query is required")
+        if self.method in ("literal", "terms", "fuzzy"):
+            return self._search_lines(handles, query, labeled=handle is None)
+        return self._search_records(handles, query, args, labeled=handle is None)
+
+    def _search_lines(self, handles: list[str], query: str, labeled: bool) -> str:
+        if self.method == "fuzzy":
+            parts = self._fuzzy_parts(query)
+            vocab = set()
+            line_stems = {}
+            for h in handles:
+                line_stems[h] = [set(stems(line)) for line in self.store[h].splitlines()]
+                for s in line_stems[h]:
+                    vocab |= s
+            match = self._compile_fuzzy(parts, vocab)
+
+            def hit(h, i, line):
+                return match(line_stems[h][i])
+        else:
+            phrases = [a.lower() for p in self._parts(query) for a in self._expand_phrase(p.strip()) if a.strip()]
+
+            def hit(h, i, line):
+                low = line.lower()
+                return any(ph in low for ph in phrases)
+
+        blocks, n_hits, n_handles = [], 0, 0
+        for h in handles:
+            lines = self.store[h].splitlines()
+            hits = [i for i, line in enumerate(lines) if hit(h, i, line)]
+            if not hits:
+                continue
+            n_hits += len(hits)
+            n_handles += 1
+            for i in hits:
+                block = "\n".join(f"{j}: {lines[j]}" for j in range(max(0, i - 1), min(len(lines), i + 2)))
+                blocks.append(f"{h} ({self.label(h)}) line {i}:\n{block}" if labeled else block)
+        shown_q = query.lower() if self.method == "literal" else query
+        if not blocks:
+            where = handles[0] if not labeled else "any stored output"
+            return f"No lines in {where} contain {shown_q!r}." if self.method == "literal" \
+                else f"No lines in {where} match {shown_q!r}."
+        where = handles[0] if not labeled else f"{n_handles} stored output{'s' if n_handles != 1 else ''}"
+        return self._emit(f"{n_hits} matching lines in {where}:", blocks)
+
+    def _compile_fuzzy(self, parts, vocab):
+        cache: dict[str, set[str]] = {}
+
+        def ms(term):
+            if term not in cache:
+                cache[term] = self._matchset(term, vocab)
+            return cache[term]
+
+        compiled = [[[[ms(t) for t in alt] for alt in word] for word in part] for part in parts]
+
+        def match(unit: set[str]) -> int:
+            """Number of query parts this unit matches."""
+            n = 0
+            for part in compiled:
+                if all(any(all(m & unit for m in alt) for alt in word) for word in part):
+                    n += 1
+            return n
+
+        return match
+
+    def _units(self, handles: list[str]):
+        """Every record in the given stored outputs: (handle, line of record start, lines, date)."""
+        for h in handles:
+            _, recs = self._split(self.store[h], h)
+            for start, rec in recs:
+                yield h, start, rec, record_date(rec)
+
+    def _search_records(self, handles: list[str], query: str, args: dict, labeled: bool) -> str:
+        flt = str(args.get("filter") or "").strip().lower()
+        since = str(args.get("since") or "").strip()
+        until = str(args.get("until") or "").strip()
+        sort = str(args.get("sort") or "").strip().lower()
+        units = [u for u in self._units(handles)
+                 if (not flt or flt in "\n".join(u[2]).lower())
+                 and (not since or (u[3] and u[3] >= since))
+                 and (not until or (u[3] and u[3] <= until))]
+        unit_stems = [set(stems("\n".join(u[2]))) for u in units]
+        if not query:
+            scored = [(1.0, n) for n in range(len(units))]
+        elif self.method == "records":
+            vocab = set().union(*unit_stems) if unit_stems else set()
+            match = self._compile_fuzzy(self._fuzzy_parts(query), vocab)
+            scored = [(float(s), n) for n, s in ((n, match(st)) for n, st in enumerate(unit_stems)) if s > 0]
+        else:
+            scored = self._bm25(query, units)
+        if self.method == "bm25" and query:
+            scored.sort(key=lambda x: -x[0])
+            try:
+                k = max(1, int(args.get("top_k") or (self.top_k_all if labeled else self.top_k)))
+            except (TypeError, ValueError):
+                raise ValueError("top_k must be an integer")
+            total = len(scored)
+            scored = scored[:k]
+        else:
+            total = len(scored)
+        if sort in ("newest", "oldest"):
+            scored.sort(key=lambda x: units[x[1]][3] or "", reverse=sort == "newest")
+        if not scored:
+            where = handles[0] if not labeled else "any stored output"
+            return f"No records in {where} match {query!r}" + (" with those filters." if flt or since or until else ".")
+        blocks = []
+        for _, n in scored:
+            h, start, rec, _ = units[n]
+            head = f"{h} ({self.label(h)}) line {start}:" if labeled else f"line {start}:"
+            blocks.append(head + "\n" + "\n".join(rec))
+        n_handles = len({units[n][0] for _, n in scored})
+        where = handles[0] if not labeled else f"{n_handles} stored output{'s' if n_handles != 1 else ''}"
+        if self.method == "bm25" and query:
+            header = f"Top {len(scored)} of {total} matching records in {where}, best first:"
+        else:
+            header = f"{total} matching records in {where}:"
+        return self._emit(header, blocks, more_hint="narrow the query or use filter, since, or until")
+
+    def _bm25(self, query: str, units, k1: float = 1.2, b: float = 0.75) -> list[tuple[float, int]]:
+        docs = [stems("\n".join(u[2])) for u in units]
+        if not docs:
+            return []
+        df: Counter = Counter()
+        for d in docs:
+            df.update(set(d))
+        vocab = set(df)
+        weights: dict[str, float] = {}
+        for w in words(query):
+            if w in STOPWORDS:
+                continue
+            for alt in self._word_alts(w):
+                for t in alt:
+                    weights[t] = max(weights.get(t, 0.0), 1.0 / len(alt))
+        for t in list(weights):  # typo neighbors in the documents count at reduced weight
+            for v in self._matchset(t, vocab):
+                if v != t:
+                    weights[v] = max(weights.get(v, 0.0), 0.7 * weights[t])
+        N = len(docs)
+        avgdl = sum(len(d) for d in docs) / N or 1.0
+        idf = {t: math.log(1 + (N - df[t] + 0.5) / (df[t] + 0.5)) for t in weights if df.get(t)}
+        out = []
+        for n, d in enumerate(docs):
+            tf = Counter(t for t in d if t in idf)
+            if not tf:
+                continue
+            s = sum(weights[t] * idf[t] * f * (k1 + 1) / (f + k1 * (1 - b + b * len(d) / avgdl)) for t, f in tf.items())
+            out.append((s, n))
+        return out
+
+    # ------------------------------------------------------------ read and list
     def read(self, args: dict) -> str:
-        handle = str(args.get("handle", "")).strip().upper()
-        if handle not in self.store:
-            raise ValueError(f"no stored output {handle!r}; stored: {sorted(self.store)}")
+        handle = self._handle(args, required=True)
         try:
             offset = max(0, int(args.get("offset") or 0))
             limit = args.get("limit")
@@ -89,13 +568,91 @@ class OutputProxy:
             raise ValueError("offset and limit must be integers")
         lines = self.store[handle].splitlines()
         window = lines[offset: offset + limit] if limit else lines[offset:]
-        shown, _ = self._fit(window)
+        shown, _ = self._fit(window, budget=self.budget if self.original else self.budget - 200)
         end = offset + len(shown)
         more = f"\n[Lines {end} to {len(lines) - 1} not shown.]" if end < len(lines) else ""
-        return f"{handle} lines {offset} to {end - 1} of {len(lines)}:\n" + "\n".join(shown) + more
+        text = f"{handle} lines {offset} to {end - 1} of {len(lines)}:\n" + "\n".join(shown) + more
+        return text if self.original else self._cap(text)
+
+    def list_outputs(self, args: dict) -> str:
+        handles = sorted(self.store, key=_handle_key)
+        if not handles:
+            return "No stored outputs yet."
+        rows = [f"{h}  {self.label(h)}  ({len(self.store[h]):,} chars)" for h in handles]
+        header = f"{len(rows)} stored outputs (every tool result is kept; search them with search_output):"
+        kept: list[str] = []
+        used = len(header) + 80
+        for row in reversed(rows):  # newest first wins when there are too many
+            if used + len(row) + 1 > self.budget:
+                break
+            kept.append(row)
+            used += len(row) + 1
+        kept.reverse()
+        note = [] if len(kept) == len(rows) else [f"[{len(rows) - len(kept)} older outputs not listed.]"]
+        return self._cap("\n".join([header, *note, *kept]))
 
     def call(self, name: str, args: dict) -> str:
         try:
-            return self.search(args) if name == "search_output" else self.read(args)
+            if name == "search_output":
+                return self.search(args)
+            if name == "list_outputs":
+                return self.list_outputs(args)
+            return self.read(args)
         except ValueError as e:
             return f"Error: {e}"
+
+
+def _handle_key(h: str) -> tuple:
+    m = re.fullmatch(r"OUT-(\d+)", h)
+    return (0, int(m.group(1))) if m else (1, h)
+
+
+def proxy_tool_specs(v2: bool = False, method: str = "literal", synonyms: bool = False) -> list[tuple]:
+    """Tool specs (name, description, properties, required) for the proxy tools."""
+    if not v2 and method == "literal" and not synonyms:
+        return PROXY_TOOL_SPECS
+    how = {
+        "literal": "lines containing the query text (case-insensitive), with their line numbers and one line of context",
+        "terms": "lines containing any of several terms (separate terms with commas or OR; case-insensitive), "
+                 "with their line numbers and one line of context",
+        "fuzzy": "lines matching any of several terms (separate terms with commas or OR). Matching ignores case, "
+                 "punctuation, word endings, and small typos. Returns line numbers and one line of context",
+        "records": "whole records (for example an encounter with its note, or one lab result) matching any of "
+                   "several terms (separate terms with commas or OR). Matching ignores case, punctuation, word "
+                   "endings, and small typos. Optional: filter (text the record must also contain), since and until "
+                   "(YYYY-MM-DD), sort (newest or oldest)",
+        "bm25": "the records most relevant to the query, best first, ranked by word overlap (BM25; ignores case, "
+                "word endings, and small typos). Optional: top_k (default 8 for one handle, 24 for all), filter (text the record must also contain), since "
+                "and until (YYYY-MM-DD), sort (newest or oldest)",
+    }[method]
+    scope = ("Every tool result is stored, short or long. Omit handle to search all stored outputs; each hit is "
+             "labeled with its handle. " if v2 else "")
+    syn = ("Queries also match a small built-in table of medical synonyms and drug classes (for example penicillin "
+           "also finds PCN, amoxicillin, and ampicillin). " if synonyms else "")
+    props = {"handle": {"type": "string", "description": "e.g. OUT-3" + ("; omit to search everything" if v2 else "")},
+             "query": {"type": "string"}}
+    if method in ("records", "bm25"):
+        props.update({"filter": {"type": "string"}, "since": {"type": "string"}, "until": {"type": "string"},
+                      "sort": {"type": "string", "enum": ["newest", "oldest"]}})
+    if method == "bm25":
+        props["top_k"] = {"type": "integer"}
+    specs = [
+        ("search_output", f"Search stored tool outputs. {scope}Returns {how}. {syn}".strip(),
+         props, ["query"] if v2 else ["handle", "query"]),
+        PROXY_TOOL_SPECS[1],
+    ]
+    if v2:
+        specs.append(("list_outputs", "List every stored tool output with its handle and a short label "
+                      "(tool, patient, record count, date range).", {}, []))
+    return specs
+
+
+PROXY_TOOL_SPECS = [
+    ("search_output", "Search a stored tool output for lines containing some text (case-insensitive). "
+     "Returns matching lines with their line numbers and one line of context.",
+     {"handle": {"type": "string"}, "query": {"type": "string"}}, ["handle", "query"]),
+    ("read_output", "Read a range of lines from a stored tool output.",
+     {"handle": {"type": "string"}, "offset": {"type": "integer", "description": "first line, starting at 0"},
+      "limit": {"type": "integer"}}, ["handle"]),
+]
+PROXY_TOOLS = {name for name, *_ in PROXY_TOOL_SPECS} | {"list_outputs"}

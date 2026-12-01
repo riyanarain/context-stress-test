@@ -19,16 +19,17 @@ import sys
 from pathlib import Path
 
 from ehr.env import EHREnv, tool_specs
-from ehr.output_proxy import PROXY_TOOL_SPECS, PROXY_TOOLS, OutputProxy
+from ehr.output_proxy import PROXY_TOOL_SPECS, PROXY_TOOLS, SEARCH_METHODS, OutputProxy
 
 PROTOCOL_DEFAULT = "2025-06-18"
 
 
-def tool_list(task: dict | None = None, proxy: bool = False) -> list[dict]:
+def tool_list(task: dict | None = None, proxy: bool | OutputProxy | None = False) -> list[dict]:
+    extra = proxy.tool_specs() if isinstance(proxy, OutputProxy) else (PROXY_TOOL_SPECS if proxy else [])
     return [
         {"name": n, "description": d,
          "inputSchema": {"type": "object", "properties": props, "required": req}}
-        for n, d, props, req in list(tool_specs(task)) + (PROXY_TOOL_SPECS if proxy else [])
+        for n, d, props, req in list(tool_specs(task)) + list(extra)
     ]
 
 
@@ -44,6 +45,8 @@ def save_state(env: EHREnv, path: Path, proxy: OutputProxy | None = None) -> Non
         "call_log": env.call_log,
         "stored_outputs": proxy.store if proxy else {},
     }
+    if proxy and proxy.meta:
+        state["stored_meta"] = proxy.meta
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state))
     tmp.replace(path)
@@ -57,7 +60,7 @@ def call_tool(env: EHREnv, proxy: OutputProxy | None, name: str, args: dict) -> 
         alerts = env._advance_events(name, args)  # proxy reads count as calls for timed events
         return out + ("\n\n" + "\n".join(alerts) if alerts else "")
     out = env.call(name, args)
-    return proxy.wrap(out) if proxy else out
+    return proxy.wrap(out, name, args) if proxy else out
 
 
 def handle(env: EHREnv, state_path: Path, msg: dict, proxy: OutputProxy | None = None) -> dict | None:
@@ -70,7 +73,7 @@ def handle(env: EHREnv, state_path: Path, msg: dict, proxy: OutputProxy | None =
         result = {"protocolVersion": proto, "capabilities": {"tools": {"listChanged": False}},
                   "serverInfo": {"name": "mock-ehr", "version": "1.0"}}
     elif method == "tools/list":
-        result = {"tools": tool_list(env.task, proxy is not None)}
+        result = {"tools": tool_list(env.task, proxy)}
     elif method == "tools/call":
         p = msg.get("params") or {}
         out = call_tool(env, proxy, p.get("name", ""), p.get("arguments") or {})
@@ -96,10 +99,12 @@ def restore_state(env: EHREnv, state: dict) -> None:
     env.call_log = state.get("call_log", [])
 
 
-def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout, proxy_budget: int = 0) -> None:
+def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout, proxy_budget: int = 0,
+          proxy_options: dict | None = None) -> None:
+    """proxy_options go to OutputProxy: v2, search, synonyms, toc (see ehr/output_proxy.py)."""
     task = json.loads(Path(task_path).read_text())
     env = EHREnv(task)
-    proxy = OutputProxy(proxy_budget) if proxy_budget > 0 else None
+    proxy = OutputProxy(proxy_budget, **(proxy_options or {})) if proxy_budget > 0 else None
     sp = Path(state_path)
     sp.parent.mkdir(parents=True, exist_ok=True)
     if sp.exists():
@@ -108,6 +113,7 @@ def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout, proxy_
             restore_state(env, prev)
             if proxy:
                 proxy.store.update(prev.get("stored_outputs") or {})
+                proxy.meta.update(prev.get("stored_meta") or {})
     save_state(env, sp, proxy)
     for line in inp:
         line = line.strip()
@@ -124,14 +130,27 @@ def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout, proxy_
         out.flush()
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--task", required=True)
     ap.add_argument("--state", required=True)
     ap.add_argument("--proxy-budget", type=int, default=0,
                     help="store tool outputs longer than this many characters and return a handle (0 = off)")
-    args = ap.parse_args()
-    serve(args.task, args.state, proxy_budget=args.proxy_budget)
+    ap.add_argument("--proxy-v2", action="store_true",
+                    help="store every tool result (short ones are still shown in full), add list_outputs, and let "
+                         "search_output search all stored outputs when no handle is given")
+    ap.add_argument("--proxy-search", default="literal", choices=SEARCH_METHODS,
+                    help="how search_output matches (default literal, the original behavior)")
+    ap.add_argument("--proxy-synonyms", action="store_true", help="expand queries with a small medical synonym table")
+    ap.add_argument("--proxy-toc", action="store_true", help="add a table of contents to the note on stored outputs")
+    return ap
+
+
+def main() -> None:
+    args = build_parser().parse_args()
+    serve(args.task, args.state, proxy_budget=args.proxy_budget,
+          proxy_options={"v2": args.proxy_v2, "search": args.proxy_search, "synonyms": args.proxy_synonyms,
+                         "toc": args.proxy_toc})
 
 
 if __name__ == "__main__":
