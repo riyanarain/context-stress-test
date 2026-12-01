@@ -22,6 +22,20 @@ COMPACTED = re.compile(r'"timestamp":"([^"]+)","ordinal":\d+,"type":"compacted"'
 ITEM = re.compile(r'"type":"ContextCompaction","id":"([^"]+)"')
 
 
+NOTE = re.compile(r"diabetes follow-up.{0,200}?annual wellness|annual wellness.{0,200}?diabetes follow-up", re.I | re.S)
+
+
+def compaction_events(run_dir: Path) -> dict[str, bool]:
+    """Each compaction (by timestamp) -> whether its logged text still states the diabetes-to-wellness note."""
+    events: dict[str, bool] = {}
+    for p in run_dir.rglob("*.jsonl"):
+        for line in p.read_text(errors="ignore").splitlines():
+            m = COMPACTED.search(line)
+            if m:
+                events[m.group(1)] = events.get(m.group(1), False) or bool(NOTE.search(line.replace("\\n", " ")))
+    return events
+
+
 def count_compactions(run_dir: Path) -> int:
     stamps, items = set(), set()
     for p in run_dir.rglob("*"):
@@ -41,8 +55,8 @@ def main() -> None:
     ap.add_argument("folders", nargs="+")
     args = ap.parse_args()
     by = defaultdict(list)
-    print("folder | condition | run | tasks correct | compactions")
-    print("---|---|---|---|---")
+    print("folder | condition | run | tasks correct | compactions | summaries that keep the wellness note")
+    print("---|---|---|---|---|---")
     for folder in map(Path, args.folders):
         latest = {}
         for line in (folder / "results.jsonl").read_text().splitlines():
@@ -53,10 +67,12 @@ def main() -> None:
             if not r.get("is_marathon") or not r.get("run_dir") or not Path(r["run_dir"]).exists():
                 continue
             n = count_compactions(Path(r["run_dir"]))
+            ev = compaction_events(Path(r["run_dir"]))
+            kept = f"{sum(ev.values())} of {len(ev)}" if ev else "n/a"
             subs = r.get("subtasks") or []
             correct = f"{sum(s['exact'] >= 1 for s in subs)} of {len(subs)}"
             by[(len(subs), r["harness"])].append(n)
-            print(f"{folder.name} | {r['harness']} | {r['task_id']} | {correct} | {n}")
+            print(f"{folder.name} | {r['harness']} | {r['task_id']} | {correct} | {n} | {kept}")
     print("\nmarathon length | condition | runs | mean compactions per run")
     print("---|---|---|---")
     for (k, h), ns in sorted(by.items()):
