@@ -56,14 +56,29 @@ If you see an [ALERT], re-read the records it mentions.""",
 # Variants that change the tool server instead of the prompt.
 SERVER_VARIANTS = {
     "proxy": ["--proxy-budget", "8000"],  # lossless output proxy (ehr/output_proxy.py)
+    "ledger": ["--ledger"],  # automatic action log with evidence links (ehr/ledger.py)
 }
 
 
 def split_condition(cond: str) -> tuple[str, str | None]:
-    harness, _, variant = cond.partition("+")
-    if variant and variant not in VARIANTS and variant not in SERVER_VARIANTS:
-        raise SystemExit(f"unknown variant {variant!r}; known: {sorted(VARIANTS) + sorted(SERVER_VARIANTS)}")
-    return harness, variant or None
+    """HARNESS or HARNESS+VARIANT[+VARIANT...]; returns the harness and the variants joined by '+'."""
+    harness, *variants = cond.split("+")
+    for v in variants:
+        if v not in VARIANTS and v not in SERVER_VARIANTS:
+            raise SystemExit(f"unknown variant {v!r}; known: {sorted(VARIANTS) + sorted(SERVER_VARIANTS)}")
+    if len(set(variants)) != len(variants):
+        raise SystemExit(f"repeated variant in {cond!r}")
+    return harness, "+".join(variants) or None
+
+
+def condition_variants(cond: str) -> list[str]:
+    _, variant = split_condition(cond)
+    return variant.split("+") if variant else []
+
+
+def server_args(cond: str) -> list[str]:
+    """Extra MCP server flags for a condition, from its server variants in order."""
+    return [a for v in condition_variants(cond) for a in SERVER_VARIANTS.get(v, [])]
 
 
 def load_tasks(task_dirs, families, levels, limit) -> list[tuple[Path, dict]]:
@@ -144,10 +159,11 @@ def regrade(out: Path) -> None:
 
 
 def build_command(args, task: dict, cond: str, window: int, mcp_path: Path) -> list[str]:
-    harness, variant = split_condition(cond)
+    harness, _ = split_condition(cond)
     prompt = PROMPT.format(today=task["today"], instructions=task["instructions"])
-    if variant in VARIANTS:
-        prompt += "\n" + VARIANTS[variant]
+    for v in condition_variants(cond):
+        if v in VARIANTS:
+            prompt += "\n" + VARIANTS[v]
     cmd = [args.ours_bin, "run", "--harness", harness, "--model", args.model, "--context-window", str(window),
            "--lane", args.lane, "--prompt", prompt,
            "--task", run_task_id(task, cond, window), "--mcp-servers", str(mcp_path),
@@ -172,8 +188,7 @@ def run_one(args, task_path: Path, task: dict, harness: str, window: int, out: P
     if state.exists():
         state.unlink()
     mcp_path = jdir / "mcp_servers.json"
-    _, variant = split_condition(harness)
-    mcp_path.write_text(json.dumps(mcp_config(task_path, state, args.python, SERVER_VARIANTS.get(variant)), indent=2))
+    mcp_path.write_text(json.dumps(mcp_config(task_path, state, args.python, server_args(harness)), indent=2))
     cmd = build_command(args, task, harness, window, mcp_path)
     runs_root = Path(args.runs_root).expanduser()
     runs_root.mkdir(parents=True, exist_ok=True)
@@ -251,7 +266,8 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=1, help="tasks per (family, level); 0 = all")
     ap.add_argument("--harnesses", nargs="+",
                     default=["codex-shipped", "codex", "codex-shipped+verify", "codex-shipped+proxy"],
-                    help="conditions: a harness, or HARNESS+VARIANT (verify: prompt addition; proxy: lossless output proxy)")
+                    help="conditions: a harness, or HARNESS+VARIANT[+VARIANT...] (verify: prompt addition; proxy: lossless "
+                         "output proxy; ledger: list_my_actions action log), e.g. codex-shipped+proxy+ledger")
     ap.add_argument("--windows", nargs="+", type=int, default=[48000])
     ap.add_argument("--model", default="gpt-5.6-terra")
     ap.add_argument("--lane", default="subscription", choices=["subscription", "api"])
