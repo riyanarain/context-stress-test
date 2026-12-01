@@ -31,6 +31,15 @@ The pilot ran out of ChatGPT quota partway through (the account was on the Free 
 5. **The output proxy fixed the level-4 failure without extra cost.** It solved all 20 level-4 tasks and all 48 tasks across three 16-task marathons, the only condition with no errors, using the same or fewer tool calls as production. On the 16-task marathons, the gap over production and the lab's release (48 of 48 against 42 of 48) gives p = 0.03 by Fisher's exact test, and the gap over the verify prompt (45 of 48) gives p = 0.24. Tasks within one marathon are not independent, so these p-values are rough. Because the full output stays on the server, nothing the agent needs becomes unrecoverable, and because each result is short, the harness never truncates it. On 8-task marathons, where production made no errors, the proxy matched it at the same cost.
 6. **Context loss explains some failures, not most.** Production Codex fails 78% of CHI-Bench trials, mostly through wrong decisions and unfinished workflows. In our controlled setting it rarely failed unless information was truly unrecoverable. Context management matters at the margin, but the bulk of CHI-Bench failures look like domain reasoning and process errors.
 
+## Second model: gpt-5.6-terra
+
+| Experiment | Production | Lab's release | Production + verify | Production + proxy |
+|---|---|---|---|---|
+| Long charts without paging (level 4), 20 tasks | 20 of 20 (43 calls) | 18 of 20 (48 calls) | 19 of 20 (96 calls) | 20 of 20 (40 calls) |
+| 16-task marathons | 48 of 48 over three (277 calls, 625 s per marathon) | 15 of 16, one marathon (1,901 s) | 16 of 16, one marathon (385 calls) | 48 of 48 over three (266 calls, 507 s) |
+
+terra made none of the buried-allergy or session-note misses that gpt-6-luna made, so the failure depends on the model. On terra the proxy matched production at about 4% fewer tool calls and 19% less time. The lab's release and verify ran one marathon each (quota).
+
 ## Why each condition missed ([headtohead_breakdown.md](headtohead_breakdown.md))
 
 Every missed subtask or task across the level-4 runs, by cause (gpt-6-luna):
