@@ -73,6 +73,12 @@ SERVER_VARIANTS = {
     "proxy2-toc": _PROXY2 + ["--proxy-toc"],
     "proxy2-full": _PROXY2 + ["--proxy-search", "bm25", "--proxy-synonyms", "--proxy-toc"],
     "ledger": ["--ledger"],  # automatic action log with evidence links (ehr/ledger.py)
+    # Ledger v2 (reports/ledger_v2.md): the server pushes short records into results the agent reads anyway.
+    "ledger-push": ["--ledger", "--ledger-push"],  # earlier actions on a patient, shown when it is read again
+    "ledger-finish": ["--ledger", "--ledger-finish"],  # finish lists the current task's actions
+    "ledger-gap": ["--ledger", "--ledger-gap"],  # process nudge: a write notes cut outputs never searched
+    "ledger2": ["--ledger", "--ledger-push", "--ledger-finish"],
+    "ledger2-gap": ["--ledger", "--ledger-push", "--ledger-finish", "--ledger-gap"],
 }
 
 
@@ -284,7 +290,8 @@ def main() -> None:
                     default=["codex-shipped", "codex", "codex-shipped+verify", "codex-shipped+proxy"],
                     help="conditions: a harness, or HARNESS+VARIANT[+VARIANT...] (verify: prompt addition; proxy: lossless "
                          "output proxy; proxy2, proxy2-bm25, ...: proxy v2 with one search method each, see SERVER_VARIANTS; "
-                         "ledger: list_my_actions action log), e.g. codex-shipped+proxy2-full+ledger")
+                         "ledger: list_my_actions action log; ledger-push, ledger-finish, ledger-gap, ledger2, ledger2-gap: ledger v2), "
+                         "e.g. codex-shipped+proxy2-full+ledger or codex-shipped+proxy+ledger2")
     ap.add_argument("--windows", nargs="+", type=int, default=[48000])
     ap.add_argument("--model", default="gpt-5.6-terra")
     ap.add_argument("--lane", default="subscription", choices=["subscription", "api"])
