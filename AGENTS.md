@@ -213,3 +213,19 @@ Add a builder in `ehr/families.py` (use `select_patients` and `finalize`), its r
 python -m headtohead.run --tasks data/ehr_l4/tasks --levels 4 --limit 0 --workers 1 --model gpt-6-luna --harnesses codex-shipped+proxy --out runs/h2h_l4
 python -m headtohead.run --tasks data/ehr_l4_long/marathon --levels 4 --limit 0 --workers 1 --model gpt-6-luna --harnesses codex-shipped+proxy --out runs/h2h_l4_long
 ```
+
+## Analysis scripts
+
+Miss breakdown: which subtasks each condition missed and why (buried allergy, session note, crash, other), plus proxy tool use. Run on Riya's machine, where the run folders are:
+
+```
+python -m headtohead.breakdown runs/h2h_l4 runs/h2h_l4_long runs/h2h_l4_long3 runs/h2h_l4_long16 --out reports/headtohead_breakdown.md
+```
+
+Proxy upper bound on CHI-Bench: buckets production Codex's failed public trials by what happened to their truncated outputs, and estimates how many failures a lossless output proxy could address (`reports/chibench_proxy_bound.md`):
+
+```
+python -m chibench.proxy_bound data/raw/chibench-leaderboard/benchmarks/chi-bench/submissions --out reports/chibench_proxy_bound.md
+```
+
+Second model: the job ID does not include the model, so give each model its own results folder (for example `runs/h2h_l4_terra`).
