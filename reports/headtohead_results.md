@@ -43,7 +43,7 @@ Every missed subtask or task across the level-4 runs, by cause (gpt-6-luna):
 | Production + proxy | 0 | 0 | 0 | 0 |
 
 - Every session-note miss was the same note: book diabetes follow-ups as annual wellness visits, given in task 3 and needed in later tasks. The other two notes were never missed.
-- The proxy also removed the session-note misses, which it was not designed for. Because long results come back as short previews, the conversation stays smaller, so less of it is compacted and the early note survives. This is a second way the proxy helps.
+- The proxy also removed the session-note misses, which it was not designed for. A likely reason: long results come back as short previews, so the conversation stays smaller, less of it is compacted, and the early note survives. We have not yet checked compaction events directly.
 - The proxy used only `search_output`, never `read_output`. On single tasks it searched every chart at least once (8 searches for 8 patients in 14 of 20 runs).
 
 ## Limits
