@@ -22,7 +22,9 @@ COMPACTED = re.compile(r'"timestamp":"([^"]+)","ordinal":\d+,"type":"compacted"'
 ITEM = re.compile(r'"type":"ContextCompaction","id":"([^"]+)"')
 
 
-NOTE = re.compile(r"diabetes follow-up.{0,200}?annual wellness|annual wellness.{0,200}?diabetes follow-up", re.I | re.S)
+# The note itself or a paraphrase ("schedule Diabetes follow-ups as Annual wellness visits"). A looser pattern
+# also matched the tool's list of appointment types, which names both.
+NOTE = re.compile(r"diabetes follow-ups?\W+(?:\w+\W+){0,6}?as (?:an? )?annual wellness", re.I)
 
 
 def compaction_events(run_dir: Path) -> dict[str, bool]:
