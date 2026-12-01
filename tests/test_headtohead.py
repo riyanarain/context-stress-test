@@ -116,6 +116,18 @@ def test_verify_variant_adds_checklist_and_keeps_harness(tmp_path):
     assert r["harness"] == "codex-shipped+verify" and r["status"] == "completed" and r["exact"] == 1.0
 
 
+def test_schemahint_stacks_with_proxy_on_lab_harness(tmp_path):
+    from headtohead.run import build_command, server_args
+
+    _, t = make_task(tmp_path)
+    cmd = build_command(args_for(tmp_path), t, "codex+schemahint+proxy", 48000, tmp_path / "m.json")
+    assert cmd[cmd.index("--harness") + 1] == "codex"
+    prompt = cmd[cmd.index("--prompt") + 1]
+    assert 'Never give a list of types' in prompt and "Before you call finish" not in prompt
+    assert server_args("codex+schemahint+proxy") == ["--proxy-budget", "8000"]
+    assert server_args("codex+schemahint") == []
+
+
 def test_server_resumes_after_restart(tmp_path):
     p, t = make_task(tmp_path, "interleave", 0)
     state = tmp_path / "state.json"

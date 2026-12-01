@@ -50,6 +50,11 @@ Before you call finish, check your work against the system, not your memory:
 3. Confirm each required action is recorded, cancel any action that no longer applies, and take any that are missing.
 If a tool output was cut short, query it again more narrowly (for example with test_name) before relying on it.
 If you see an [ALERT], re-read the records it mentions.""",
+    # Workaround for a crash in the lab harness's data-structure check (reports/proxy_v2.md): it fails on a
+    # field type given as a list. This only restates the descriptor format; use it with --harness codex.
+    "schemahint": """
+If you write data structure descriptors, give each field's "type" as one type name, such as "string", "number",
+"integer", "boolean", "date", "array" or "object". Never give a list of types such as ["string", "null"].""",
 }
 
 

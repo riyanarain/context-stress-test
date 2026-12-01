@@ -71,6 +71,13 @@ Queued on production Codex, which does not use the lab's check, so the crash can
 
 Results will be added here. The baseline to compare against is `codex-shipped+proxy`: 20 of 20 single tasks and 48 of 48 marathon subtasks.
 
+Queued after those, on the lab's harness with a workaround for the crash: the `schemahint` prompt variant tells Codex to give each descriptor field's type as one name, never a list. It only restates the descriptor format, but it changes the lab's condition, so report it as "lab release with a schema hint", not the release as shipped.
+
+| Condition | What it tests |
+|---|---|
+| `codex+schemahint` | the lab's release, if the crash is avoided |
+| `codex+schemahint+proxy` | the lab's release with the proxy on top |
+
 ## Reproduce
 
 ```
