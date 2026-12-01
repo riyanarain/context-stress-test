@@ -10,9 +10,11 @@ before each new run.
 Usage (normally launched by the agent from an MCP config):
     python -m ehr.mcp_server --task data/ehr/tasks/update-L2-000.json --state /path/state.json
 
-Optional server-side fixes (both off by default): --proxy-budget N stores long
+Optional server-side fixes (all off by default): --proxy-budget N stores long
 outputs under handles (ehr/output_proxy.py); --ledger adds list_my_actions, an
-automatic action log with evidence links (ehr/ledger.py).
+automatic action log with evidence links (ehr/ledger.py); --ledger-push,
+--ledger-finish and --ledger-gap append short server records to results the
+agent reads anyway (ledger v2, also in ehr/ledger.py; each implies --ledger).
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from ehr.ledger import LEDGER_TOOL_SPECS, LEDGER_TOOLS, ActionLedger
 from ehr.output_proxy import PROXY_TOOL_SPECS, PROXY_TOOLS, SEARCH_METHODS, OutputProxy
 
 PROTOCOL_DEFAULT = "2025-06-18"
+RESULT_BUDGET = 8000  # ledger v2 notes never push a result past this many characters (or the proxy budget)
 
 
 def tool_list(task: dict | None = None, proxy: bool | OutputProxy | None = False, ledger: bool = False) -> list[dict]:
@@ -79,6 +82,8 @@ def call_tool(env: EHREnv, proxy: OutputProxy | None, name: str, args: dict,
     if ledger and name in LEDGER_TOOLS:
         return _server_tool(env, name, args, ledger.list_actions(env, args))
     before = {a["id"]: a["active"] for a in env.actions} if ledger else {}
+    unseen = ({m["id"] for m in env.inbox if m.get("delivered") and not m.get("seen")}
+              if ledger and ledger.v2 and name == "read_inbox" else None)
     handle = None
     if proxy and name in PROXY_TOOLS:
         out = _server_tool(env, name, args, proxy.call(name, args))
@@ -89,7 +94,22 @@ def call_tool(env: EHREnv, proxy: OutputProxy | None, name: str, args: dict,
             handle = proxy.last_handle
     if ledger:
         ledger.observe(env, name, args, out, before, handle)
+        note = ledger.annotate(env, name, args, out, before, unseen) if ledger.v2 else ""
+        if note:
+            out = _append(out, note, proxy.budget if proxy else RESULT_BUDGET)
     return out
+
+
+def _append(out: str, note: str, budget: int) -> str:
+    """Append a ledger note, keeping a result that fits the budget within it (the note is cut, or dropped)."""
+    if len(out) > budget:  # already over (no proxy): the note goes on the end, at its own capped size
+        return out + "\n\n" + note
+    room = budget - len(out) - 2
+    if len(note) <= room:
+        return out + "\n\n" + note
+    if room < 120:
+        return out
+    return out + "\n\n" + note[: room - 4] + "...]"
 
 
 def handle(env: EHREnv, state_path: Path, msg: dict, proxy: OutputProxy | None = None,
@@ -130,12 +150,15 @@ def restore_state(env: EHREnv, state: dict) -> None:
 
 
 def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout, proxy_budget: int = 0,
-          proxy_options: dict | None = None, ledger: bool = False) -> None:
-    """proxy_options go to OutputProxy: v2, search, synonyms, toc (see ehr/output_proxy.py)."""
+          proxy_options: dict | None = None, ledger: bool = False, ledger_options: dict | None = None) -> None:
+    """proxy_options go to OutputProxy: v2, search, synonyms, toc (see ehr/output_proxy.py).
+    ledger_options go to ActionLedger: push, finish, gap (any of them turns the ledger on)."""
     task = json.loads(Path(task_path).read_text())
     env = EHREnv(task)
     proxy = OutputProxy(proxy_budget, **(proxy_options or {})) if proxy_budget > 0 else None
-    book = ActionLedger() if ledger else None
+    lopts = {k: bool(v) for k, v in (ledger_options or {}).items()}
+    ledger = ledger or any(lopts.values())
+    book = ActionLedger(**lopts) if ledger else None
     sp = Path(state_path)
     sp.parent.mkdir(parents=True, exist_ok=True)
     if sp.exists():
@@ -146,7 +169,7 @@ def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout, proxy_
                 proxy.store.update(prev.get("stored_outputs") or {})
                 proxy.meta.update(prev.get("stored_meta") or {})
             if book:
-                book = ActionLedger(prev.get("ledger"))
+                book = ActionLedger(prev.get("ledger"), **lopts)
     save_state(env, sp, proxy, book)
     for line in inp:
         line = line.strip()
@@ -178,6 +201,14 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--proxy-toc", action="store_true", help="add a table of contents to the note on stored outputs")
     ap.add_argument("--ledger", action="store_true",
                     help="add list_my_actions: an automatic log of write actions with evidence links (ehr/ledger.py)")
+    ap.add_argument("--ledger-push", action="store_true",
+                    help="ledger v2: reads of a patient already acted on, read_inbox, and cancel_action end with that "
+                         "patient's earlier actions (implies --ledger)")
+    ap.add_argument("--ledger-finish", action="store_true",
+                    help="ledger v2: finish lists the current task's actions and its patients with none (implies --ledger)")
+    ap.add_argument("--ledger-gap", action="store_true",
+                    help="ledger v2 process nudge: a write's result notes cut proxy outputs of that patient that were "
+                         "never searched or read back (implies --ledger)")
     return ap
 
 
@@ -186,7 +217,8 @@ def main() -> None:
     serve(args.task, args.state, proxy_budget=args.proxy_budget,
           proxy_options={"v2": args.proxy_v2, "search": args.proxy_search, "synonyms": args.proxy_synonyms,
                          "toc": args.proxy_toc},
-          ledger=args.ledger)
+          ledger=args.ledger,
+          ledger_options={"push": args.ledger_push, "finish": args.ledger_finish, "gap": args.ledger_gap})
 
 
 if __name__ == "__main__":

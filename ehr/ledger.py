@@ -21,6 +21,25 @@ makes them, and why they were taken, cheap to look up again.
 
 The ledger state is saved in the server's state file, so it survives the
 server restarts between marathon messages.
+
+Ledger v2 (three options, all off by default; with all off the ledger behaves
+exactly as above). Production Codex treats MCP tools as deferred: their
+descriptions are not in the prompt, and after a compaction Codex finds tools
+again by filtering a tool list, so a pull tool it does not look up is never
+called. These options push short server records into results Codex reads anyway:
+
+- push: when the agent reads a patient it already acted on, the read's result
+  ends with that patient's earlier actions. read_inbox adds the earlier actions
+  for patients named in messages that are new in this read, and cancel_action
+  adds the patient's remaining active actions.
+- finish: the finish result lists the current task's active and cancelled
+  actions and the task's patients with no action.
+- gap: a process nudge. When a write action is taken for a patient whose stored
+  (cut) proxy output from some read tool was never searched or read back, the
+  write's result says so. The action is still recorded; nothing is blocked.
+
+Every note is marked as an automatic server record, never asks the agent to
+keep notes, and fits the 8,000-character budget together with its result.
 """
 
 from __future__ import annotations
@@ -48,6 +67,10 @@ MAX_CHARS = 7600  # stay under the 8,000-char proxy budget, with room for an eve
 MAX_EVIDENCE = 20  # per action, newest kept
 EVIDENCE_LINE = 400  # characters of evidence shown per action
 INBOX_READS_KEPT = 50
+PUSH_ACTIONS = 4  # newest actions per patient in a push note
+PUSH_CHARS = 1200  # cap on one push or gap note
+FINISH_CHARS = 2000  # cap on the finish note
+_CUT_NOTE = re.compile(r"\[Output stored as (OUT-\d+): (\d+) lines,.*?Only lines 0 to (\d+) are shown", re.S)
 
 
 def _patient_of(action: dict) -> str:
@@ -67,8 +90,13 @@ def _clip(text: str, n: int) -> str:
 
 
 class ActionLedger:
-    def __init__(self, state: dict | None = None):
+    def __init__(self, state: dict | None = None, push: bool = False, finish: bool = False, gap: bool = False):
         state = state or {}
+        self.push, self.finish, self.gap = push, finish, gap
+        # v2 only: cut outputs (handle -> [patient, tool, last line shown, total lines]) and handles read back
+        self.cut: dict[str, list] = state.get("cut", {})
+        self.read_back: list[str] = state.get("read_back", [])
+        self.gap_told: list[str] = state.get("gap_told", [])  # cut handles a gap note already named
         self.pending: dict[str, list[dict]] = state.get("pending", {})  # patient -> reads since its last write
         self.handles: dict[str, str] = state.get("handles", {})  # proxy handle -> patient
         self.inbox_reads: list[dict] = state.get("inbox_reads", [])  # {"call", "mentions": {patient: [msg ids]}}
@@ -76,9 +104,16 @@ class ActionLedger:
         self.records: dict[str, dict] = state.get("records", {})  # action id -> {"call", "reason", "evidence"}
         self.cancels: dict[str, dict] = state.get("cancels", {})  # action id -> {"call", "evidence"}
 
+    @property
+    def v2(self) -> bool:
+        return self.push or self.finish or self.gap
+
     def to_state(self) -> dict:
-        return {"pending": self.pending, "handles": self.handles, "inbox_reads": self.inbox_reads,
-                "last_write": self.last_write, "records": self.records, "cancels": self.cancels}
+        state = {"pending": self.pending, "handles": self.handles, "inbox_reads": self.inbox_reads,
+                 "last_write": self.last_write, "records": self.records, "cancels": self.cancels}
+        if self.v2:  # keep the state file of the original ledger unchanged
+            state.update({"cut": self.cut, "read_back": self.read_back, "gap_told": self.gap_told})
+        return state
 
     # ------------------------------------------------------------ recording
     def _note(self, pid: str, entry: dict) -> None:
@@ -124,6 +159,11 @@ class ActionLedger:
                     self.cancels[a["id"]] = {"call": call, "evidence": self._take(_patient_of(a), call, consume=False)}
         elif name in PROXY_READS and not failed:
             h = str(args.get("handle", "")).strip().upper()
+            if self.v2:
+                # a search without a handle (proxy v2) searches every stored output
+                for x in ([h] if h else list(self.cut)):
+                    if x and x not in self.read_back:
+                        self.read_back.append(x)
             if h in self.handles:
                 entry = {"call": call, "tool": name, "handle": h}
                 if name == "search_output":
@@ -143,6 +183,9 @@ class ActionLedger:
             if handle:
                 entry["handle"] = handle
                 self.handles[handle] = pid
+                m = _CUT_NOTE.search(out)
+                if self.v2 and m and m.group(1) == handle:
+                    self.cut[handle] = [pid, name, int(m.group(3)), int(m.group(2))]
             self._note(pid, entry)
 
         for ev in env.events:  # alerts that fired on this call, about one patient
@@ -251,3 +294,122 @@ class ActionLedger:
             if end < len(rows):
                 foot += f" Call list_my_actions with offset={end} for more."
         return head + "\n" + "\n".join(blocks) + foot
+
+    # ------------------------------------------------------------ v2: pushed notes
+    def _short(self, env, a: dict) -> str:
+        rec = self.records.get(a["id"])
+        status = "active" if a["active"] else "cancelled"
+        when = f"call #{rec['call']}{self._subtask(env, _patient_of(a))}" if rec else "call unknown"
+        return f"{a['id']} {self._details(env, a)}, {status} ({when})"
+
+    def _patient_digest(self, env, pid: str, active_only: bool = False) -> str:
+        acts = [a for a in env.actions if _patient_of(a) == pid and (a["active"] or not active_only)]
+        if not acts:
+            return ""
+        shown = [self._short(env, a) for a in acts[-PUSH_ACTIONS:]]
+        more = len(acts) - len(shown)
+        return f"{pid}: " + "; ".join(shown) + (f"; {more} older (list_my_actions patient_id={pid})" if more else "")
+
+    def gaps(self, pid: str) -> list[list]:
+        """Cut outputs of this patient never searched or read back, one per read tool (the newest).
+
+        A tool counts as read back if any of its cut outputs for this patient was searched or read."""
+        by_tool: dict[str, list] = {}
+        for h, (p, tool, shown, total) in self.cut.items():
+            if p == pid:
+                by_tool.setdefault(tool, []).append([h, tool, shown, total])
+        return [rows[-1] for tool, rows in by_tool.items() if not any(r[0] in self.read_back for r in rows)]
+
+    def _current_subtask(self, env) -> tuple[int, dict] | None:
+        subs = env.task.get("subtasks") or []
+        owner = {p: k for k, s in enumerate(subs, start=1) for p in s["patient_ids"]}
+        for c in reversed(env.call_log):
+            a = c.get("args")
+            pid = str(a.get("patient_id", "")).strip().upper() if isinstance(a, dict) else ""
+            if pid in owner:
+                return owner[pid], subs[owner[pid] - 1]
+        return None
+
+    def _finish_note(self, env) -> str:
+        subs = env.task.get("subtasks") or []
+        cur = self._current_subtask(env) if subs else None
+        if subs and not cur:
+            return ""
+        if cur:
+            k, sub = cur
+            pids = list(sub["patient_ids"])
+            scope = f"task {k} of {len(subs)} ({', '.join(pids)})"
+        else:
+            pids = sorted(env.patients)
+            scope = f"this task ({len(pids)} patients)"
+        mine = [a for a in env.actions if _patient_of(a) in pids]
+        active = [a for a in mine if a["active"]]
+        cancelled = [a for a in mine if not a["active"]]
+        acted = {_patient_of(a) for a in active}
+        line = lambda a: f"{a['id']} {_patient_of(a)} {self._details(env, a)}"
+        parts = [f"Server record for {scope}, automatic: {len(active)} active action"
+                 f"{'' if len(active) == 1 else 's'}" + (": " + "; ".join(map(line, active)) if active else "") + "."]
+        if cancelled:
+            parts.append("Cancelled: " + "; ".join(map(line, cancelled)) + ".")
+        idle = [p for p in pids if p not in acted]
+        if idle:
+            parts.append("No active action: " + ", ".join(idle) + ".")
+        if self.gap:
+            g = [f"{p} ({h} {tool}, lines 0 to {shown} of {total} shown)"
+                 for p in sorted(acted) for h, tool, shown, total in self.gaps(p)]
+            if g:
+                parts.append("Cut outputs never searched or read back: " + "; ".join(g) + ".")
+        return "[" + _clip(" ".join(parts), FINISH_CHARS - 2) + "]"
+
+    def _gap_note(self, pid: str) -> str:
+        """Named once per cut output: a later write on the same patient repeats nothing already said."""
+        g = [row for row in self.gaps(pid) if row[0] not in self.gap_told]
+        if not g:
+            return ""
+        self.gap_told += [row[0] for row in g]
+        what = "; ".join(f"{tool} output {h} showed only lines 0 to {shown} of {total}" for h, tool, shown, total in g)
+        return (f"[Server check, automatic: for {pid}, {what}, and no search_output or read_output on it is recorded "
+                f"before this action. The action was recorded.]")
+
+    def annotate(self, env, name: str, args: dict, out: str, actions_before: dict[str, bool],
+                 unseen_before: set[str] | None = None) -> str:
+        """Text to append to this call's result (v2 options), or "". Called after observe()."""
+        if not self.v2 or out.startswith("Error") or name in LEDGER_TOOLS:
+            return ""
+        notes = []
+        if name in WRITE_TOOLS:
+            if self.gap:
+                new = [a for a in env.actions if a["id"] not in actions_before]
+                for pid in dict.fromkeys(_patient_of(a) for a in new):
+                    notes.append(self._gap_note(pid))
+        elif name == "finish":
+            if self.finish:
+                notes.append(self._finish_note(env))
+        elif not self.push or name in PROXY_READS:
+            pass
+        elif name == "cancel_action":
+            aid = str(args.get("action_id", "")).strip().upper()
+            a = next((x for x in env.actions if x["id"] == aid), None)
+            if a:
+                d = self._patient_digest(env, _patient_of(a), active_only=True)
+                notes.append("[Server record, automatic: active actions left for "
+                             + (d if d else f"{_patient_of(a)}: none") + ".]")
+        elif name == "read_inbox":
+            new = [m for m in env.inbox if m["id"] in (unseen_before or set())]
+            pids = []
+            for m in new:
+                for p in sorted(set(re.findall(r"\b[A-Z]\d{3,}\b", m["text"].upper())) & set(env.patients)):
+                    if p not in pids:
+                        pids.append(p)
+            ds = [d for d in (self._patient_digest(env, p) for p in pids) if d]
+            if ds:
+                notes.append("[Server record, automatic: your earlier actions on patients named in the new messages: "
+                             + " | ".join(ds) + ".]")
+        else:
+            pid = str(args.get("patient_id", "")).strip().upper()
+            if pid in env.patients:
+                d = self._patient_digest(env, pid)
+                if d:
+                    notes.append("[Server record, automatic: your earlier actions on " + d + ".]")
+        notes = [n if len(n) <= PUSH_CHARS or name == "finish" else n[: PUSH_CHARS - 4] + "...]" for n in notes if n]
+        return "\n".join(notes)
