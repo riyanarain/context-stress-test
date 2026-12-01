@@ -61,6 +61,8 @@ ehr/                  agentic mock EHR (sandbox)
   grade.py            task rules and final-state grading
   generate.py         CLI: build task files
   oracle.py           cheating solver that reads hidden state (pipeline checks only)
+  ledger.py           list_my_actions: automatic action log with evidence links (--ledger)
+  ledger_demo.py      offline scripted demo of list_my_actions
   difficulty_check.py scripted strategies showing each difficulty knob works
   output_proxy.py     lossless output proxy and its search methods (Fix 2, below)
   search_eval.py      offline retrieval check of the proxy's search methods
@@ -232,6 +234,18 @@ Offline retrieval check (no keys, no downloads; uses Synthea if present, else a 
 ```
 python -m ehr.search_eval
 python -m ehr.search_eval --queries penicillin "penicillin allergy" --tasks 3
+```
+
+## Fix 1 and Fix 4: automatic action log with evidence links
+
+`ehr/ledger.py`, turned on with `python -m ehr.mcp_server ... --ledger` and in the runner as conditions `codex-shipped+ledger` and `codex-shipped+proxy+ledger`. Off by default, so other conditions are unchanged. It adds one read tool, `list_my_actions` (optional `patient_id`, `active_only`, `offset`), that lists every write action so far: action ID, patient, details (drug, appointment type and date, message recipient and text), active or cancelled, the tool call number, the marathon task its patient belongs to, and the `reason` argument if the agent gave one. Each action also shows its evidence, recorded by the server and never written by the agent: the reads on that patient since the previous write action on that patient (tool and arguments, the proxy handle such as OUT-7 and any `search_output` or `read_output` on it, inbox messages that mention the patient, and event alerts about the patient). A cancel shows the same window without ending it, so the replacement action gets that evidence too. Output stays under 8,000 characters and pages with `offset`.
+
+Like the proxy tools, `list_my_actions` counts as a tool call for timed events (it advances `after_read` countdowns like any read) but never as a write, and grading ignores it. The ledger is saved in the state file under `ledger`, so it survives server restarts between marathon messages. The prompt is unchanged; the tool description is the only hint. Conditions can now stack variants (`HARNESS+VARIANT+VARIANT`). Demo and tests, no data or keys needed:
+
+```
+python -m ehr.ledger_demo            # scripted session: reads, a proxy search, orders, a cancel, then list_my_actions
+python -m pytest tests/test_ledger.py
+python -m headtohead.run --tasks data/ehr_l4_long/marathon --levels 4 --limit 0 --workers 1 --model gpt-6-luna --harnesses codex-shipped+ledger codex-shipped+proxy+ledger --out runs/h2h_ledger
 ```
 
 ## Analysis scripts

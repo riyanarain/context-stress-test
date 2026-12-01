@@ -9,6 +9,10 @@ before each new run.
 
 Usage (normally launched by the agent from an MCP config):
     python -m ehr.mcp_server --task data/ehr/tasks/update-L2-000.json --state /path/state.json
+
+Optional server-side fixes (both off by default): --proxy-budget N stores long
+outputs under handles (ehr/output_proxy.py); --ledger adds list_my_actions, an
+automatic action log with evidence links (ehr/ledger.py).
 """
 
 from __future__ import annotations
@@ -19,21 +23,23 @@ import sys
 from pathlib import Path
 
 from ehr.env import EHREnv, tool_specs
+from ehr.ledger import LEDGER_TOOL_SPECS, LEDGER_TOOLS, ActionLedger
 from ehr.output_proxy import PROXY_TOOL_SPECS, PROXY_TOOLS, SEARCH_METHODS, OutputProxy
 
 PROTOCOL_DEFAULT = "2025-06-18"
 
 
-def tool_list(task: dict | None = None, proxy: bool | OutputProxy | None = False) -> list[dict]:
+def tool_list(task: dict | None = None, proxy: bool | OutputProxy | None = False, ledger: bool = False) -> list[dict]:
     extra = proxy.tool_specs() if isinstance(proxy, OutputProxy) else (PROXY_TOOL_SPECS if proxy else [])
+    specs = list(tool_specs(task)) + list(extra) + (LEDGER_TOOL_SPECS if ledger else [])
     return [
         {"name": n, "description": d,
          "inputSchema": {"type": "object", "properties": props, "required": req}}
-        for n, d, props, req in list(tool_specs(task)) + list(extra)
+        for n, d, props, req in specs
     ]
 
 
-def save_state(env: EHREnv, path: Path, proxy: OutputProxy | None = None) -> None:
+def save_state(env: EHREnv, path: Path, proxy: OutputProxy | None = None, ledger: ActionLedger | None = None) -> None:
     state = {
         "task_id": env.task["task_id"],
         "patients": env.patients,  # includes observations added by fired events
@@ -47,23 +53,47 @@ def save_state(env: EHREnv, path: Path, proxy: OutputProxy | None = None) -> Non
     }
     if proxy and proxy.meta:
         state["stored_meta"] = proxy.meta
+    if ledger:
+        state["ledger"] = ledger.to_state()
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state))
     tmp.replace(path)
 
 
-def call_tool(env: EHREnv, proxy: OutputProxy | None, name: str, args: dict) -> str:
+def _server_tool(env: EHREnv, name: str, args: dict, out: str) -> str:
+    """Book-keeping for tools the server adds (proxy, ledger): they count as calls for timed events."""
+    env.n_calls += 1
+    env.call_log.append({"tool": name, "args": args})
+    alerts = env._advance_events(name, args)
+    return out + ("\n\n" + "\n".join(alerts) if alerts else "")
+
+
+def call_tool(env: EHREnv, proxy: OutputProxy | None, name: str, args: dict,
+              ledger: ActionLedger | None = None) -> str:
+    if isinstance(args, str):  # the env accepts JSON strings; the ledger needs a dict
+        try:
+            args = json.loads(args) if args.strip() else {}
+        except json.JSONDecodeError:
+            return env.call(name, args)
+    args = args or {}
+    if ledger and name in LEDGER_TOOLS:
+        return _server_tool(env, name, args, ledger.list_actions(env, args))
+    before = {a["id"]: a["active"] for a in env.actions} if ledger else {}
+    handle = None
     if proxy and name in PROXY_TOOLS:
-        out = proxy.call(name, args)
-        env.n_calls += 1
-        env.call_log.append({"tool": name, "args": args})
-        alerts = env._advance_events(name, args)  # proxy reads count as calls for timed events
-        return out + ("\n\n" + "\n".join(alerts) if alerts else "")
-    out = env.call(name, args)
-    return proxy.wrap(out, name, args) if proxy else out
+        out = _server_tool(env, name, args, proxy.call(name, args))
+    else:
+        out = env.call(name, args)
+        if proxy:
+            out = proxy.wrap(out, name, args)
+            handle = proxy.last_handle
+    if ledger:
+        ledger.observe(env, name, args, out, before, handle)
+    return out
 
 
-def handle(env: EHREnv, state_path: Path, msg: dict, proxy: OutputProxy | None = None) -> dict | None:
+def handle(env: EHREnv, state_path: Path, msg: dict, proxy: OutputProxy | None = None,
+           ledger: ActionLedger | None = None) -> dict | None:
     method = msg.get("method")
     mid = msg.get("id")
     if mid is None:  # notification, e.g. notifications/initialized
@@ -73,11 +103,11 @@ def handle(env: EHREnv, state_path: Path, msg: dict, proxy: OutputProxy | None =
         result = {"protocolVersion": proto, "capabilities": {"tools": {"listChanged": False}},
                   "serverInfo": {"name": "mock-ehr", "version": "1.0"}}
     elif method == "tools/list":
-        result = {"tools": tool_list(env.task, proxy)}
+        result = {"tools": tool_list(env.task, proxy, ledger is not None)}
     elif method == "tools/call":
         p = msg.get("params") or {}
-        out = call_tool(env, proxy, p.get("name", ""), p.get("arguments") or {})
-        save_state(env, state_path, proxy)
+        out = call_tool(env, proxy, p.get("name", ""), p.get("arguments") or {}, ledger)
+        save_state(env, state_path, proxy, ledger)
         result = {"content": [{"type": "text", "text": out}], "isError": out.startswith("Error")}
     elif method == "ping":
         result = {}
@@ -100,11 +130,12 @@ def restore_state(env: EHREnv, state: dict) -> None:
 
 
 def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout, proxy_budget: int = 0,
-          proxy_options: dict | None = None) -> None:
+          proxy_options: dict | None = None, ledger: bool = False) -> None:
     """proxy_options go to OutputProxy: v2, search, synonyms, toc (see ehr/output_proxy.py)."""
     task = json.loads(Path(task_path).read_text())
     env = EHREnv(task)
     proxy = OutputProxy(proxy_budget, **(proxy_options or {})) if proxy_budget > 0 else None
+    book = ActionLedger() if ledger else None
     sp = Path(state_path)
     sp.parent.mkdir(parents=True, exist_ok=True)
     if sp.exists():
@@ -114,7 +145,9 @@ def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout, proxy_
             if proxy:
                 proxy.store.update(prev.get("stored_outputs") or {})
                 proxy.meta.update(prev.get("stored_meta") or {})
-    save_state(env, sp, proxy)
+            if book:
+                book = ActionLedger(prev.get("ledger"))
+    save_state(env, sp, proxy, book)
     for line in inp:
         line = line.strip()
         if not line:
@@ -124,7 +157,7 @@ def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout, proxy_
         except json.JSONDecodeError:
             continue
         msgs = msg if isinstance(msg, list) else [msg]
-        replies = [r for r in (handle(env, sp, m, proxy) for m in msgs) if r is not None]
+        replies = [r for r in (handle(env, sp, m, proxy, book) for m in msgs) if r is not None]
         for r in replies:
             out.write(json.dumps(r) + "\n")
         out.flush()
@@ -143,6 +176,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="how search_output matches (default literal, the original behavior)")
     ap.add_argument("--proxy-synonyms", action="store_true", help="expand queries with a small medical synonym table")
     ap.add_argument("--proxy-toc", action="store_true", help="add a table of contents to the note on stored outputs")
+    ap.add_argument("--ledger", action="store_true",
+                    help="add list_my_actions: an automatic log of write actions with evidence links (ehr/ledger.py)")
     return ap
 
 
@@ -150,7 +185,8 @@ def main() -> None:
     args = build_parser().parse_args()
     serve(args.task, args.state, proxy_budget=args.proxy_budget,
           proxy_options={"v2": args.proxy_v2, "search": args.proxy_search, "synonyms": args.proxy_synonyms,
-                         "toc": args.proxy_toc})
+                         "toc": args.proxy_toc},
+          ledger=args.ledger)
 
 
 if __name__ == "__main__":

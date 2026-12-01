@@ -206,6 +206,7 @@ class OutputProxy:
         self.top_k = top_k  # bm25 results for one handle
         self.top_k_all = top_k_all  # bm25 results when searching every stored output
         self._records: dict[str, tuple] = {}  # handle -> split_records cache
+        self.last_handle: str | None = None  # handle the last wrap() stored its output under, if any
 
     # ------------------------------------------------------------ tool specs
     def tool_specs(self) -> list[tuple]:
@@ -265,15 +266,16 @@ class OutputProxy:
         return first[:80]
 
     def wrap(self, text: str, tool: str | None = None, args: dict | None = None) -> str:
+        self.last_handle = None
         body, alerts = text, ""
         if ALERT_SEP in text:  # keep event alerts visible even when the body is stored
             i = text.index(ALERT_SEP)
             body, alerts = text[:i], text[i:]
         if len(body) <= self.budget:
             if self.v2 and body.strip() and not body.startswith("Error"):
-                self._put(body, tool, args)  # shown in full; the copy keeps it searchable
+                self.last_handle = self._put(body, tool, args)  # shown in full; the copy keeps it searchable
             return text
-        handle = self._put(body, tool, args)
+        handle = self.last_handle = self._put(body, tool, args)
         lines = body.splitlines()
         fit, _ = self._fit(lines)
         end = max(1, int(len(fit) * 0.6))  # leave room for the note
