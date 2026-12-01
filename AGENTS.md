@@ -62,6 +62,8 @@ ehr/                  agentic mock EHR (sandbox)
   generate.py         CLI: build task files
   oracle.py           cheating solver that reads hidden state (pipeline checks only)
   difficulty_check.py scripted strategies showing each difficulty knob works
+  output_proxy.py     lossless output proxy and its search methods (Fix 2, below)
+  search_eval.py      offline retrieval check of the proxy's search methods
 agents/
   llm.py              OpenAI-compatible client, and OracleClient for offline runs
   policies.py         context policies: full, truncate, summary
@@ -212,6 +214,24 @@ Add a builder in `ehr/families.py` (use `select_patients` and `finalize`), its r
 ```
 python -m headtohead.run --tasks data/ehr_l4/tasks --levels 4 --limit 0 --workers 1 --model gpt-6-luna --harnesses codex-shipped+proxy --out runs/h2h_l4
 python -m headtohead.run --tasks data/ehr_l4_long/marathon --levels 4 --limit 0 --workers 1 --model gpt-6-luna --harnesses codex-shipped+proxy --out runs/h2h_l4_long
+```
+
+### Proxy v2 (untested with agents)
+
+Extra server flags, all off by default, so `--proxy-budget 8000` alone behaves exactly as before:
+
+- `--proxy-v2`: every tool result is stored, not only long ones (short results are still shown in full), a `list_outputs` tool lists each handle with a label such as `get_encounters P0214, 932 records, 2001-12-11 to 2021-12-01`, and `search_output` without a handle searches every stored output and labels each hit with its handle.
+- `--proxy-search literal|terms|fuzzy|records|bm25`: how `search_output` matches. `literal` is the original substring search. `terms` allows several terms joined by commas or OR. `fuzzy` matches word by word, ignoring punctuation, word endings (allergy, allergies, allergic), and small typos. `records` uses fuzzy matching but returns whole records (an encounter with its note, one lab result) and accepts `filter`, `since`, `until`, and `sort`. `bm25` ranks records by BM25 and returns the top 8 (24 across all outputs). Words within one term must all match in `fuzzy` and `records`; `bm25` does not need them all.
+- `--proxy-synonyms`: expands query words with a small hand-written table in `ehr/output_proxy.py` (`SYNONYMS`: penicillin also finds PCN, amoxicillin, ampicillin, and other penicillin-class drugs; a few abbreviations for A1c, hypertension, potassium, strep).
+- `--proxy-toc`: adds a model-free table of contents to the note on long outputs (record count, date range, most common record kinds, rare words).
+
+Every proxy result stays within the budget. Runner conditions (`headtohead/run.py`, `SERVER_VARIANTS`): `codex-shipped+proxy2` (v2 with literal search), `+proxy2-terms`, `+proxy2-fuzzy`, `+proxy2-records`, `+proxy2-bm25`, `+proxy2-records-syn`, `+proxy2-bm25-syn`, `+proxy2-toc`, and `+proxy2-full` (bm25, synonyms, and table of contents). Stdlib only.
+
+Offline retrieval check (no keys, no downloads; uses Synthea if present, else a built-in synthetic pool): plants one buried penicillin allergy per level-4 chart in varied wording (exact, PCN, amoxicillin, ampicillin, two typos) plus distractors, and reports recall, noise, and result size per search method. It is a retrieval check, not an agent result.
+
+```
+python -m ehr.search_eval
+python -m ehr.search_eval --queries penicillin "penicillin allergy" --tasks 3
 ```
 
 ## Analysis scripts
