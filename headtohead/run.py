@@ -54,8 +54,19 @@ If you see an [ALERT], re-read the records it mentions.""",
 
 
 # Variants that change the tool server instead of the prompt.
+_PROXY2 = ["--proxy-budget", "8000", "--proxy-v2"]
 SERVER_VARIANTS = {
     "proxy": ["--proxy-budget", "8000"],  # lossless output proxy (ehr/output_proxy.py)
+    # Proxy v2: every result stored, list_outputs, search without a handle; one variant per search method.
+    "proxy2": _PROXY2,  # literal search, as in proxy
+    "proxy2-terms": _PROXY2 + ["--proxy-search", "terms"],
+    "proxy2-fuzzy": _PROXY2 + ["--proxy-search", "fuzzy"],
+    "proxy2-records": _PROXY2 + ["--proxy-search", "records"],
+    "proxy2-bm25": _PROXY2 + ["--proxy-search", "bm25"],
+    "proxy2-records-syn": _PROXY2 + ["--proxy-search", "records", "--proxy-synonyms"],
+    "proxy2-bm25-syn": _PROXY2 + ["--proxy-search", "bm25", "--proxy-synonyms"],
+    "proxy2-toc": _PROXY2 + ["--proxy-toc"],
+    "proxy2-full": _PROXY2 + ["--proxy-search", "bm25", "--proxy-synonyms", "--proxy-toc"],
 }
 
 
@@ -251,7 +262,8 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=1, help="tasks per (family, level); 0 = all")
     ap.add_argument("--harnesses", nargs="+",
                     default=["codex-shipped", "codex", "codex-shipped+verify", "codex-shipped+proxy"],
-                    help="conditions: a harness, or HARNESS+VARIANT (verify: prompt addition; proxy: lossless output proxy)")
+                    help="conditions: a harness, or HARNESS+VARIANT (verify: prompt addition; proxy: lossless output proxy; "
+                         "proxy2, proxy2-bm25, ...: proxy v2 with one search method each, see SERVER_VARIANTS)")
     ap.add_argument("--windows", nargs="+", type=int, default=[48000])
     ap.add_argument("--model", default="gpt-5.6-terra")
     ap.add_argument("--lane", default="subscription", choices=["subscription", "api"])
