@@ -198,7 +198,7 @@ Dec 1, evening. We reran only the two log-only marathons that had misses, once e
 What changed, from `headtohead.calls` and the rollouts:
 
 - **Codex searched in every distance task.** In `ehr_l4_long16` marathon 000 it called `search_output` in tasks 3, 7, 11 and 15. Before, it skipped tasks 7 and 11 after a compaction and missed 4 patients' allergies there. This time there were again 4 compactions (in tasks 4, 9, 12 and 16), and search still followed each one.
-- **The lookups kept finding the search tool.** In `ehr_l4_long` marathon 000, Codex looked tools up 8 times, 5 of them after compactions, and every lookup but one returned `search_output`. The exception was a narrow lookup for the cancel tool.
+- **The lookups kept finding the search tool.** In `ehr_l4_long` marathon 000, Codex looked tools up 9 times, including right after each of its 4 compactions, and every lookup but one returned `search_output`. The exception was a narrow lookup for the cancel tool.
 - **The pushed log was used.** Codex called `list_my_actions` 6 and 9 times in the two reruns, against 0 and 4 times on the same marathons before.
 - **The session note survived compaction** in all 8 summaries (4 of 4 in each run).
 
