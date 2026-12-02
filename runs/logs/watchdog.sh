@@ -18,11 +18,12 @@ rate_limited() {  # recent run.json files whose exit detail mentions a rate or u
     grep -qiE '"exit_reason": *"error"' "$f" && grep -qiE 'rate.?limit|429|usage.?limit|quota|too many requests|insufficient' "$f" && echo x
   done | wc -l | tr -d ' '
 }
-say "watchdog started"
-end=$(( $(date +%s) + 14 * 3600 ))
+LANES=${LANES:-"horizon variants loca"}
+say "watchdog started for lanes: $LANES"
+end=$(( $(date +%s) + ${HOURS:-14} * 3600 ))
 while [ "$(date +%s)" -lt "$end" ]; do
   all_done=1
-  for lane in horizon variants loca; do
+  for lane in $LANES; do
     grep -q "lane $lane done" $STATUS 2>/dev/null && continue
     all_done=0
     if ! pgrep -f "overnight2.sh $lane" >/dev/null; then
@@ -38,7 +39,7 @@ while [ "$(date +%s)" -lt "$end" ]; do
     notify "Rate limit: pausing runs for an hour"
     pkill -f "overnight2.sh"; pkill -f "headtohead.run"; pkill -f "run_loca.py"; pkill -f "ours run"
     sleep 3600
-    for lane in horizon variants loca; do
+    for lane in $LANES; do
       grep -q "lane $lane done" $STATUS 2>/dev/null || { say "restarting $lane after the pause"; start_lane $lane; }
     done
   fi

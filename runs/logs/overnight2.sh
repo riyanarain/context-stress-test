@@ -82,6 +82,18 @@ loca)
   done
   $LP locabench/run_loca.py --scales 128k 8k --states 0 --out runs/loca --harnesses $LABHINT >> runs/logs/loca.log 2>&1
   ;;
-*) echo "usage: sh runs/logs/overnight2.sh horizon|variants|loca"; exit 1 ;;
+l2fill)
+  # Dec 2 morning: the level-2 control for every condition (overnight only ran production and proxy + search).
+  step variants_l2 data/ehr_variants/tasks 2 1800 $PROXY $ALL $LAB $LABHINT
+  ;;
+marathons)
+  # Dec 2 morning: three Horizon-32 runs for every condition, then repeats of Horizon-48 for every condition.
+  # Completed jobs in each folder are skipped, so only the missing conditions run.
+  step long32_rep2 $L32 4 675 $PROXY $LAB $LABHINT
+  step long32_rep3 $L32 4 675 $PROXY $LAB $LABHINT
+  step long48_rep2 $L48 4 600 $PROD $SEARCH $ALL $PROXY $LAB $LABHINT
+  step long48_rep3 $L48 4 600 $PROD $SEARCH $ALL $PROXY $LAB $LABHINT
+  ;;
+*) echo "usage: sh runs/logs/overnight2.sh horizon|variants|loca|l2fill|marathons"; exit 1 ;;
 esac
 echo "$(date '+%a %H:%M') lane $1 done" >> $LOG
