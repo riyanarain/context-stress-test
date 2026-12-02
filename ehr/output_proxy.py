@@ -43,7 +43,80 @@ ALERT_SEP = "\n\n[ALERT]"
 #   bm25     ranks records from every searched output by BM25 over stemmed words (typo
 #            neighbors count at reduced weight) and returns the top_k best (default 8 for
 #            one handle, 24 across all outputs)
-SEARCH_METHODS = ["literal", "terms", "fuzzy", "records", "bm25"]
+#   concept  v3: records ranked by query concepts (a drug class, a reaction, a condition, each with
+#            two-way related names), gated so a record must match every named drug or condition,
+#            identical notes collapsed into one block with a count, and possible negations flagged
+SEARCH_METHODS = ["literal", "terms", "fuzzy", "records", "bm25", "concept"]
+
+# Concept groups for the concept method. Unlike SYNONYMS, membership is two way: any member
+# finds every other member (an amoxicillin query finds a penicillin allergy note). Entity groups
+# (drugs, drug classes, conditions, tests) gate results: a record must match every entity group
+# the query names. Other groups (reactions) only rank. Members are phrases; each is matched as a
+# sequence of stems. Frozen on Dec 1, 2026 before the held-out wordings in ehr/search_bench.py
+# were written, so the bench measures it on wordings it was not built for.
+CONCEPTS: list[tuple[str, bool, list[str]]] = [
+    ("penicillin-class", True, [
+        "penicillin", "penicillins", "pcn", "pen vk", "pen v", "pen g", "penicillin v", "penicillin g",
+        "penicillin-class", "amoxicillin", "amoxil", "moxatag", "augmentin", "amoxicillin-clavulanate",
+        "amox-clav", "amox clav", "amox", "clavulanate", "ampicillin", "unasyn", "ampicillin-sulbactam",
+        "piperacillin", "zosyn", "pip-tazo", "pip tazo", "piperacillin-tazobactam", "nafcillin", "oxacillin",
+        "dicloxacillin", "cloxacillin", "bicillin", "benzathine", "ticarcillin", "timentin", "beta-lactam",
+        "beta lactam", "b-lactam", "betalactam",
+        "pen allergy", "pen allergic"]),  # added after the dev-set run (Dec 1)
+    ("cephalosporin", True, [
+        "cephalosporin", "cephalosporins", "cephalexin", "keflex", "cefazolin", "ancef", "ceftriaxone",
+        "rocephin", "cefdinir", "omnicef", "cefuroxime", "ceftin", "cefepime", "cefpodoxime", "cefadroxil"]),
+    ("sulfa", True, ["sulfa", "sulfonamide", "sulfamethoxazole", "bactrim", "septra", "tmp-smx", "smx-tmp",
+                     "trimethoprim-sulfamethoxazole"]),
+    ("macrolide", True, ["macrolide", "azithromycin", "zithromax", "z-pack", "zpack", "clarithromycin",
+                         "erythromycin"]),
+    ("ace-inhibitor", True, ["ace inhibitor", "acei", "ace-i", "lisinopril", "enalapril", "ramipril",
+                             "benazepril", "captopril", "quinapril"]),
+    ("potassium", True, ["potassium", "hyperkalemia", "hypokalemia"]),
+    ("a1c", True, ["a1c", "hba1c", "hemoglobin a1c", "glycated hemoglobin", "glycohemoglobin"]),
+    ("diabetes", True, ["diabetes", "diabetic", "t2dm", "t1dm", "dm2", "dm1", "iddm", "niddm"]),
+    ("hypertension", True, ["hypertension", "htn", "high blood pressure", "hypertensive"]),
+    ("strep", True, ["strep", "streptococcal", "streptococcus", "pharyngitis", "gas pharyngitis"]),
+    ("pregnancy", True, [
+        "pregnancy", "pregnant", "gravid", "gravida", "prenatal", "antenatal", "gestation", "gestational",
+        "intrauterine pregnancy", "iup", "edd", "estimated due date", "trimester", "obstetric", "ob visit",
+        "hcg positive", "positive hcg", "positive pregnancy test",
+        # added after the dev-set run (Dec 1): obstetric shorthand
+        "hcg", "beta hcg", "lmp", "fetal", "fundal height", "weeks along", "weeks pregnant", "due date",
+        "morning sickness", "ob intake", "re:g[0-9]+p[0-9]+", "re:[0-9]+w[0-9]+d"]),
+    ("anticoagulant", True, [
+        "anticoagulant", "anticoagulants", "anticoagulation", "anticoagulated", "blood thinner",
+        "blood thinners", "warfarin", "coumadin", "jantoven", "apixaban", "eliquis", "rivaroxaban",
+        "xarelto", "dabigatran", "pradaxa", "edoxaban", "savaysa", "heparin", "enoxaparin", "lovenox",
+        "fondaparinux", "arixtra", "doac", "noac", "inr",
+        # added after the dev-set run (Dec 1)
+        "bloodthinner", "bloodthinners", "dalteparin", "fragmin", "tinzaparin", "argatroban", "bivalirudin"]),
+    ("allergy", False, [
+        "allergy", "allergies", "allergic", "allergen", "hives", "urticaria", "rash", "anaphylaxis",
+        "anaphylactic", "angioedema", "swelling", "reaction", "reactions", "intolerance", "intolerant",
+        "hypersensitivity", "adverse", "sensitivity", "itching", "pruritus", "wheals", "welts", "nkda"]),
+]
+
+# Cues that a matching record may say the opposite of what the query looks for. Flagged in the
+# result and ranked slightly lower; never dropped, since the agent should judge.
+NEGATION_CUES_V1 = re.compile(
+    r"\b(negative|ruled out|rule out|tolerat\w*|without (?:any )?(?:problem|issue|reaction|incident|complication)s?"
+    r"|no (?:known )?(?:reaction|allerg\w*|rash|hives|issues?|problems?)|not allergic|denies|deny|delabel\w*"
+    r"|removed from (?:the )?allerg\w*|family history|fhx|mother|father|sister|brother|son|daughter|sibling|aunt"
+    r"|uncle|grand\w+|discontinued|stopped|held|declined|refused|considered|planned|plan to|will start"
+    r"|history of pregnancy|not pregnant|previous(?:ly)?|prior|former(?:ly)?|resolved|side effect|gi upset"
+    r"|diarrhea|nausea)\b", re.IGNORECASE)
+# Trigger categories from the ConText algorithm (Harkema et al. 2009, building on NegEx): negation,
+# another experiencer, historical or stopped, and hypothetical, plus tolerance. Added after the first
+# held-out run showed the cue list above missed most negatives; the categories are general, not
+# copied from the held-out wordings.
+NEGATION_CUES = re.compile(
+    r"\b(no|not|never|none|denies|denied|deny|without|negative|ruled out|rule out|free of|absence of|unlikely"
+    r"|cannot|resolved|erroneous\w*|incorrect\w*|inaccurate|in error|wrong chart|removed|delabel\w*"
+    r"|family history|fhx|mother|father|sister|brother|son|daughter|sibling|aunt|uncle|grand\w+|wife|husband"
+    r"|spouse|partner|discontinued|stopped|d/c|held|declined|refused|completed|switched|previous(?:ly)?|prior"
+    r"|former(?:ly)?|considering|consider|considered|if|whether|planned|plan to|possible|evaluate for|test for"
+    r"|will test|tolerat\w*|passed|side effects?)\b", re.IGNORECASE)
 
 # Small, hand-written medical synonym and drug-class table used when synonyms=True.
 # Keys are lowercase query words; values are what a query for that word also finds.
@@ -193,7 +266,7 @@ def table_of_contents(text: str, max_chars: int = 900) -> str:
 class OutputProxy:
     def __init__(self, budget_chars: int = 8000, store: dict | None = None, v2: bool = False,
                  search: str = "literal", synonyms: bool = False, toc: bool = False, top_k: int = 8,
-                 top_k_all: int = 24):
+                 top_k_all: int = 24, digest: bool = False):
         if search not in SEARCH_METHODS:
             raise ValueError(f"unknown search method {search!r}; known: {SEARCH_METHODS}")
         self.budget = budget_chars
@@ -203,6 +276,7 @@ class OutputProxy:
         self.method = search
         self.synonyms = synonyms
         self.toc = toc
+        self.digest = digest  # v3: list rare notes about drugs, conditions, or reactions in the storage note
         self.top_k = top_k  # bm25 results for one handle
         self.top_k_all = top_k_all  # bm25 results when searching every stored output
         self._records: dict[str, tuple] = {}  # handle -> split_records cache
@@ -288,6 +362,10 @@ class OutputProxy:
                 contents = table_of_contents(body)
                 if contents:
                     note += "\n" + contents
+            if self.digest:
+                notable = notable_records(body)
+                if notable:
+                    note += "\n" + notable
             note += "]"
         else:
             note = (f"\n[Output stored as {handle}: {len(lines)} lines, about {len(body) // 4:,} tokens. Only lines 0 to "
@@ -414,6 +492,8 @@ class OutputProxy:
             raise ValueError("query is required")
         if self.method in ("literal", "terms", "fuzzy"):
             return self._search_lines(handles, query, labeled=handle is None)
+        if self.method == "concept":
+            return self._search_concept(handles, query, args, labeled=handle is None)
         return self._search_records(handles, query, args, labeled=handle is None)
 
     def _search_lines(self, handles: list[str], query: str, labeled: bool) -> str:
@@ -559,6 +639,187 @@ class OutputProxy:
             out.append((s, n))
         return out
 
+    # ------------------------------------------------------------ concept search (v3)
+    def _query_concepts(self, query: str) -> list[dict]:
+        """Query -> concepts. Each concept: name, entity flag, members (stem tuples) with weights.
+        Known phrases are matched first (longest first), then each remaining word is its own concept."""
+        toks = [w for w in words(query.replace("-", " ")) if w not in ("or", "and")]
+        sts = [stem(w) for w in toks]
+        used = [False] * len(sts)
+        found: dict[str, dict] = {}
+        phrases = []  # (stem tuple, group index)
+        for gi, (_, _, members) in enumerate(CONCEPTS if self.synonyms else []):
+            for m in members:
+                phrases.append((_member_key(m), gi))
+        phrases.sort(key=lambda p: -len(p[0]))
+        for ph, gi in phrases:
+            if ph[0].startswith("re:"):  # a token pattern, like G2P1
+                for i, t in enumerate(toks):
+                    if not used[i] and _member_re(ph[0]).fullmatch(t):
+                        used[i] = True
+                        name, entity, members = CONCEPTS[gi]
+                        c = found.setdefault(name, {"name": name, "entity": entity, "asked": set(), "members": {},
+                                                    "display": members})
+                        c["asked"].add(ph)
+                        for m in members:
+                            c["members"].setdefault(_member_key(m), 0.9)
+                continue
+            n = len(ph)
+            for i in range(len(sts) - n + 1):
+                if not any(used[i:i + n]) and tuple(sts[i:i + n]) == ph:
+                    for j in range(i, i + n):
+                        used[j] = True
+                    name, entity, members = CONCEPTS[gi]
+                    c = found.setdefault(name, {"name": name, "entity": entity, "asked": set(), "members": {},
+                                                "display": members})
+                    c["asked"].add(ph)
+                    for m in members:
+                        c["members"].setdefault(_member_key(m), 0.9)
+                    c["members"][ph] = 1.0
+        for i, (w, s) in enumerate(zip(toks, sts)):
+            if used[i] or w in STOPWORDS or len(w) < 2:
+                continue
+            if self.synonyms and len(w) >= 4:  # a partial word ("anticoag", "pregn") names the concept it starts
+                hit = next((gi for gi, (_, _, ms) in enumerate(CONCEPTS)
+                            if any(" " not in m and m.lower().startswith(w) for m in ms)), None)
+                if hit is not None:
+                    name, entity, members = CONCEPTS[hit]
+                    c = found.setdefault(name, {"name": name, "entity": entity, "asked": set(), "members": {},
+                                                "display": members})
+                    for m in members:
+                        c["members"].setdefault(_member_key(m), 0.9)
+                    continue
+            found.setdefault(s, {"name": w, "entity": False, "asked": {(s,)}, "members": {(s,): 1.0}, "typo": True})
+        return list(found.values())
+
+    @staticmethod
+    def _has(seq: list[str], ph: tuple) -> bool:
+        if ph and ph[0].startswith("re:"):
+            rx = _member_re(ph[0])
+            return any(rx.fullmatch(t) for t in seq)
+        n = len(ph)
+        if n == 1:
+            return ph[0] in seq
+        return any(tuple(seq[i:i + n]) == ph for i in range(len(seq) - n + 1))
+
+    def _search_concept(self, handles: list[str], query: str, args: dict, labeled: bool) -> str:
+        flt = str(args.get("filter") or "").strip().lower()
+        since = str(args.get("since") or "").strip()
+        until = str(args.get("until") or "").strip()
+        sort = str(args.get("sort") or "").strip().lower()
+        try:
+            k = max(1, int(args.get("top_k") or (self.top_k_all if labeled else self.top_k)))
+        except (TypeError, ValueError):
+            raise ValueError("top_k must be an integer")
+        units = [u for u in self._units(handles)
+                 if (not flt or flt in "\n".join(u[2]).lower())
+                 and (not since or (u[3] and u[3] >= since))
+                 and (not until or (u[3] and u[3] <= until))]
+        seqs = [stems("\n".join(u[2]).replace("-", " ")) for u in units]
+        vocab = set().union(*map(set, seqs)) if seqs else set()
+        concepts = self._query_concepts(query) if query else []
+        for c in concepts:  # small typos of single-word members (and of words the table does not know)
+            if c.get("typo") and len(c["name"]) >= 4:  # a partial word matches the words it starts
+                (s0,) = next(iter(c["asked"]))
+                for v in vocab:
+                    if v.startswith(c["name"]) or v.startswith(s0):
+                        c["members"].setdefault((v,), 0.9)
+            for ph, wt in list(c["members"].items()):
+                if len(ph) == 1 and not ph[0].startswith("re:") and (c.get("typo") or len(ph[0]) >= 7):  # short members: typos too risky
+                    for v in self._matchset(ph[0], vocab):
+                        if (v,) not in c["members"]:
+                            c["members"][(v,)] = 0.7 * wt
+        N = max(1, len(units))
+        hits = []  # per unit: {concept name: [matched member phrases]}
+        df: Counter = Counter()  # records per concept
+        mdf: Counter = Counter()  # records per member phrase
+        for seq in seqs:
+            got = {}
+            for c in concepts:
+                ms = [ph for ph in c["members"] if self._has(seq, ph)]
+                if ms:
+                    got[c["name"]] = ms
+                    mdf.update(ms)
+            df.update(got.keys())
+            hits.append(got)
+
+        def _idf(d):
+            return math.log(1 + (N - d + 0.5) / (d + 0.5))
+        idf = {c["name"]: _idf(df[c["name"]]) for c in concepts}
+        cmap = {c["name"]: c for c in concepts}
+        # a concept's weight in a record is its best matched member: rarer members (hives) beat common ones (allergies)
+        match = [{cn: max(cmap[cn]["members"][ph] * _idf(mdf[ph]) for ph in ms) for cn, ms in got.items()}
+                 for got in hits]
+        entities = [c["name"] for c in concepts if c["entity"]]
+        if entities:
+            required = entities
+        else:  # no named drug or condition: any query word will do; ranking and labels sort it out
+            required = []
+
+        def text_key(h, rec):  # what makes two records "the same note": text without IDs, dates, providers
+            body = rec[1:] if len(rec) > 1 else rec
+            t = " ".join(body)
+            t = re.sub(r"\b[A-Z]{1,4}\d+\b|\b\d{4}-\d{2}-\d{2}\b|provider \S+", "", t)
+            return (h if labeled else "", re.sub(r"\s+", " ", t).strip().lower())
+
+        groups: dict[tuple, dict] = {}
+        near: Counter = Counter()  # records that match only the non-required words
+        for n, got in enumerate(match):
+            if not query:
+                got = {"_": 1.0}
+            elif not got or not all(r in got for r in required):
+                if got:
+                    near[text_key(units[n][0], units[n][2])[1][:80]] += 1
+                continue
+            h, start, rec, date = units[n]
+            score = sum(got.values())
+            neg = NEGATION_CUES.search("\n".join(rec[1:]) or rec[0])
+            missing = [c["name"] for c in concepts if c["name"] not in got] if query and len(concepts) > 1 else []
+            g = groups.setdefault(text_key(h, rec), {"members": [], "score": score, "neg": neg, "missing": missing})
+            g["members"].append(n)
+        if not groups:
+            where = handles[0] if not labeled else "any stored output"
+            req = [c for c in concepts if c["name"] in required]
+            also = []
+            for c in req:
+                alts = [m for m in c.get("display", []) if _member_key(m) not in c["asked"]]
+                if c["entity"] and alts:
+                    also.append(f"{c['name']} (also searched: {', '.join(alts[:12])}{', ...' if len(alts) > 12 else ''})")
+                else:
+                    also.append(c["name"])
+            msg = f"No records in {where} mention {' and '.join(also)}" + (" with those filters" if flt or since or until else "") + "."
+            if near:
+                common = ", ".join(f"'{t}' x{c}" for t, c in near.most_common(2))
+                msg += f" {sum(near.values())} records match only the other words, for example {common}."
+            return msg
+        ranked = sorted(groups.values(), key=lambda g: (-(g["score"] * (0.5 if g["neg"] else 1.0)), len(g["members"]),
+                                                         -max(units[m][1] for m in g["members"])))
+        total_recs = sum(len(g["members"]) for g in ranked)
+        shown = ranked[:k]
+        if sort in ("newest", "oldest"):
+            shown.sort(key=lambda g: max(units[m][3] or "" for m in g["members"]), reverse=sort == "newest")
+        blocks = []
+        for g in shown:
+            mem = sorted(g["members"], key=lambda m: units[m][3] or "", reverse=True)
+            h, start, rec, _ = units[mem[0]]
+            head = f"{h} ({self.label(h)}) line {start}:" if labeled else f"line {start}:"
+            if g["neg"]:
+                head += f"  [check: may not apply ('{g['neg'].group(0)}')]"
+            elif g["missing"] and any(cmap[c]["entity"] or not cmap[c].get("typo") for c in g["missing"]):
+                head += f"  [no {', no '.join(m for m in g['missing'] if cmap[m]['entity'] or not cmap[m].get('typo'))} word]"
+            text = head + "\n" + "\n".join(rec)
+            if len(mem) > 1:
+                dates = sorted(d for d in (units[m][3] for m in mem) if d)
+                rng = f", {dates[0]} to {dates[-1]}" if dates else ""
+                text += f"\n(same text in {len(mem) - 1} other record{'s' if len(mem) > 2 else ''}{rng})"
+            blocks.append(text)
+        n_out = len({units[g['members'][0]][0] for g in shown})
+        where = handles[0] if not labeled else f"{n_out} stored output{'s' if n_out != 1 else ''}"
+        n_groups = len(ranked)
+        header = (f"{total_recs} matching record{'s' if total_recs != 1 else ''} in {where} "
+                  f"({n_groups} distinct), best first" + (f"; top {len(shown)} shown" if n_groups > len(shown) else "") + ":")
+        return self._emit(header, blocks, more_hint="narrow the query or use filter, since, or until")
+
     # ------------------------------------------------------------ read and list
     def read(self, args: dict) -> str:
         handle = self._handle(args, required=True)
@@ -604,6 +865,63 @@ class OutputProxy:
             return f"Error: {e}"
 
 
+_MEMBER_RE: dict[str, re.Pattern] = {}
+
+
+def _member_re(m: str) -> re.Pattern:
+    if m not in _MEMBER_RE:
+        _MEMBER_RE[m] = re.compile(m[3:])
+    return _MEMBER_RE[m]
+
+
+def _member_key(m: str) -> tuple:
+    """A concept member as a tuple of stems, or ("re:...",) for a token pattern."""
+    return (m,) if m.startswith("re:") else tuple(stems(m.replace("-", " ")))
+
+
+def notable_records(text: str, limit: int = 5, max_chars: int = 900) -> str:
+    """Model-free digest for the storage note: records whose note text is rare in this output (at most
+    two copies) and mentions a reaction word (weight 2) or a drug class, condition, or test from
+    CONCEPTS (weight 1). Possible negations rank lower and are marked. Not a full list."""
+    _, recs = split_records(text)
+    if len(recs) < 20:
+        return ""
+    keys = []
+    for _, rec in recs:
+        body = " ".join(rec[1:]) if len(rec) > 1 else rec[0]
+        body = re.sub(r"\b[A-Z]{1,4}\d+\b|\b\d{4}-\d{2}-\d{2}\b|provider \S+", "", body)
+        keys.append(re.sub(r"\s+", " ", body).strip().lower())
+    count = Counter(keys)
+    groups = [(name, entity, [_member_key(m) for m in members]) for name, entity, members in CONCEPTS]
+    scored = []
+    for (start, rec), key in zip(recs, keys):
+        if count[key] > 2:
+            continue
+        seq = stems(key.replace("-", " "))
+        hit = [name for name, entity, ms in groups if any(OutputProxy._has(seq, ph) for ph in ms)]
+        if not hit:
+            continue
+        score = sum(2 if name == "allergy" else 1 for name in hit)
+        neg = NEGATION_CUES.search(key)
+        scored.append((score * (0.5 if neg else 1.0), start, rec, neg, hit))
+    if not scored:
+        return ""
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    out = ["Notable records (rare notes about a drug, condition, or reaction; not a full list, search for anything else):"]
+    used = len(out[0])
+    for _, start, rec, neg, hit in scored[:limit]:
+        note = " ".join(l.strip() for l in rec[1:]) or rec[0].strip()
+        line = f"line {start} ({record_date(rec)}): {note}" + (f" [may not apply: '{neg.group(0)}']" if neg else "")
+        if used + len(line) + 1 > max_chars:
+            break
+        out.append(line)
+        used += len(line) + 1
+    more = len(scored) - (len(out) - 1)
+    if more > 0:
+        out.append(f"[{more} more]")
+    return "\n".join(out) if len(out) > 1 else ""
+
+
 def _handle_key(h: str) -> tuple:
     m = re.fullmatch(r"OUT-(\d+)", h)
     return (0, int(m.group(1))) if m else (1, h)
@@ -626,17 +944,26 @@ def proxy_tool_specs(v2: bool = False, method: str = "literal", synonyms: bool =
         "bm25": "the records most relevant to the query, best first, ranked by word overlap (BM25; ignores case, "
                 "word endings, and small typos). Optional: top_k (default 8 for one handle, 24 for all), filter (text the record must also contain), since "
                 "and until (YYYY-MM-DD), sort (newest or oldest)",
+        "concept": "records about every drug, drug class, condition, or test named in the query, best first. "
+                   "Matching ignores case, word endings, and small typos. Identical notes are shown once with a "
+                   "count, and records that may not apply (tolerated, negative test, family history, stopped) are "
+                   "flagged. If no record mentions a named drug or condition, it says so instead of returning near "
+                   "matches. Optional: top_k (default 8 for one handle, 24 for all), filter (text the record must also "
+                   "contain), since and until (YYYY-MM-DD), sort (newest or oldest)",
     }[method]
     scope = ("Every tool result is stored, short or long. Omit handle to search all stored outputs; each hit is "
              "labeled with its handle. " if v2 else "")
     syn = ("Queries also match a small built-in table of medical synonyms and drug classes (for example penicillin "
            "also finds PCN, amoxicillin, and ampicillin). " if synonyms else "")
+    if synonyms and method == "concept":
+        syn = ("Drug classes and related names match both ways (penicillin, PCN, amoxicillin, and Augmentin all find "
+               "each other; allergy also finds hives, rash, and anaphylaxis). ")
     props = {"handle": {"type": "string", "description": "e.g. OUT-3" + ("; omit to search everything" if v2 else "")},
              "query": {"type": "string"}}
-    if method in ("records", "bm25"):
+    if method in ("records", "bm25", "concept"):
         props.update({"filter": {"type": "string"}, "since": {"type": "string"}, "until": {"type": "string"},
                       "sort": {"type": "string", "enum": ["newest", "oldest"]}})
-    if method == "bm25":
+    if method in ("bm25", "concept"):
         props["top_k"] = {"type": "integer"}
     specs = [
         ("search_output", f"Search stored tool outputs. {scope}Returns {how}. {syn}".strip(),

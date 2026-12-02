@@ -66,7 +66,7 @@ def cause(family: str, notes: list[str], missing: list[str], extra: list[str], s
         return "none"
     if status not in ("completed", "unknown") and missing and not extra:
         return "crash or unfinished"
-    if any("amoxicillin" in a for a in extra) and family == "distance":
+    if any("amoxicillin" in a for a in extra) and family in ("distance", "wording"):
         return "buried allergy"
     for n in notes:
         hint = NOTE_HINTS.get(n, None)

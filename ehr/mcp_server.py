@@ -131,7 +131,7 @@ def restore_state(env: EHREnv, state: dict) -> None:
 
 def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout, proxy_budget: int = 0,
           proxy_options: dict | None = None, ledger: bool = False) -> None:
-    """proxy_options go to OutputProxy: v2, search, synonyms, toc (see ehr/output_proxy.py)."""
+    """proxy_options go to OutputProxy: v2, search, synonyms, toc, digest (see ehr/output_proxy.py)."""
     task = json.loads(Path(task_path).read_text())
     env = EHREnv(task)
     proxy = OutputProxy(proxy_budget, **(proxy_options or {})) if proxy_budget > 0 else None
@@ -176,6 +176,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="how search_output matches (default literal, the original behavior)")
     ap.add_argument("--proxy-synonyms", action="store_true", help="expand queries with a small medical synonym table")
     ap.add_argument("--proxy-toc", action="store_true", help="add a table of contents to the note on stored outputs")
+    ap.add_argument("--proxy-digest", action="store_true",
+                    help="list rare notes about a drug, condition, or reaction in the note on stored outputs")
     ap.add_argument("--ledger", action="store_true",
                     help="add list_my_actions: an automatic log of write actions with evidence links (ehr/ledger.py)")
     return ap
@@ -185,7 +187,7 @@ def main() -> None:
     args = build_parser().parse_args()
     serve(args.task, args.state, proxy_budget=args.proxy_budget,
           proxy_options={"v2": args.proxy_v2, "search": args.proxy_search, "synonyms": args.proxy_synonyms,
-                         "toc": args.proxy_toc},
+                         "toc": args.proxy_toc, "digest": args.proxy_digest},
           ledger=args.ledger)
 
 

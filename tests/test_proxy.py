@@ -234,3 +234,68 @@ def test_search_eval_smoke():
     rows, _, n, _ = evaluate(1, ["penicillin"], 0, None)
     recall = {(m, syn): sum(len(s["found"]) for _, s in per) / len(per) for _, m, syn, per, _, _ in rows}
     assert n == 8 and recall[("literal", False)] < 0.5 and recall[("records", True)] == 1.0
+
+
+def _concept_chart(note):
+    rows = ["Encounters for P0001 (4):",
+            "E1  2021-01-01  ambulatory  Medication review  provider DR001",
+            "    Note: Reports seasonal allergies to pollen.",
+            "E2  2020-01-01  ambulatory  Medication review  provider DR001",
+            "    Note: Reports seasonal allergies to pollen.",
+            "E3  2015-01-01  ambulatory  Clinical note  provider DR002",
+            f"    Note: {note}",
+            "E4  2010-01-01  ambulatory  Medication review  provider DR001",
+            "    Note: Discussed diet and exercise."]
+    return "\n".join(rows)
+
+
+def _concept_proxy(note):
+    from ehr.output_proxy import OutputProxy
+    return OutputProxy(8000, store={"OUT-1": _concept_chart(note)}, v2=True, search="concept", synonyms=True)
+
+
+def test_concept_class_matches_both_ways():
+    p = _concept_proxy("Augmentin caused a rash in 2009; avoid.")
+    for q in ("penicillin allergy", "amoxicillin", "PCN", "penicillin allergy hives avoid antibiotics"):
+        assert "Augmentin caused a rash" in p.call("search_output", {"handle": "OUT-1", "query": q})
+
+
+def test_concept_gate_says_no_match_instead_of_noise():
+    p = _concept_proxy("Discussed sleep hygiene.")
+    r = p.call("search_output", {"handle": "OUT-1", "query": "penicillin allergy"})
+    assert r.startswith("No records in OUT-1 mention penicillin-class")
+    assert "Note: Reports seasonal" not in r
+
+
+def test_concept_collapses_repeats_and_flags_negation():
+    p = _concept_proxy("Tolerated amoxicillin course without problems.")
+    r = p.call("search_output", {"handle": "OUT-1", "query": "allergy"})
+    assert "same text in 1 other record" in r
+    r = p.call("search_output", {"handle": "OUT-1", "query": "amoxicillin"})
+    assert "[check: may not apply" in r
+
+
+def test_concept_partial_word():
+    p = _concept_proxy("On Coumadin, INR goal 2-3.")
+    assert "Coumadin" in p.call("search_output", {"handle": "OUT-1", "query": "anticoag"})
+
+
+def test_concept_token_pattern_and_partial_label():
+    p = _concept_proxy("OB intake: G1P0, 8w3d by LMP.")
+    assert "OB intake" in p.call("search_output", {"handle": "OUT-1", "query": "pregnant"})
+    p = _concept_proxy("Amoxicillin 500 mg TID prescribed for dental infection.")
+    r = p.call("search_output", {"handle": "OUT-1", "query": "amoxicillin allergy"})
+    assert "[no allergy word]" in r
+
+
+def test_digest_lists_rare_reaction_note():
+    from ehr.output_proxy import OutputProxy
+    rows = ["Encounters for P0001 (41):"]
+    for n in range(40):
+        rows += [f"E{n}  2015-01-{n % 28 + 1:02d}  ambulatory  Medication review  provider DR001",
+                 "    Note: Reports seasonal allergies to pollen."]
+    rows += ["E99  2012-03-03  ambulatory  Clinical note  provider DR001", "    Note: Anaphylaxis to PCN (2004)."]
+    p = OutputProxy(500, v2=True, search="concept", synonyms=True, digest=True)
+    out = p.wrap("\n".join(rows), "get_encounters", {"patient_id": "P0001"})
+    assert "Notable records" in out and "Anaphylaxis to PCN" in out
+    assert "seasonal allergies to pollen. [" not in out.split("Notable records")[1]

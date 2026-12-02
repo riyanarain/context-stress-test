@@ -27,6 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ehr.families import FAMILIES
+from ehr.variants import VARIANT_FAMILIES
 from ehr.grade_state import grade_state
 
 REPO = Path(__file__).resolve().parent.parent
@@ -72,6 +73,8 @@ SERVER_VARIANTS = {
     "proxy2-bm25-syn": _PROXY2 + ["--proxy-search", "bm25", "--proxy-synonyms"],
     "proxy2-toc": _PROXY2 + ["--proxy-toc"],
     "proxy2-full": _PROXY2 + ["--proxy-search", "bm25", "--proxy-synonyms", "--proxy-toc"],
+    "proxy3": _PROXY2 + ["--proxy-search", "concept", "--proxy-synonyms"],  # concept search (ehr/search_bench.py)
+    "proxy3-digest": _PROXY2 + ["--proxy-search", "concept", "--proxy-synonyms", "--proxy-digest"],
     "ledger": ["--ledger"],  # automatic action log with evidence links (ehr/ledger.py)
 }
 
@@ -277,7 +280,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tasks", nargs="+", default=["data/ehr/tasks"],
                     help="task folders; for marathons use data/ehr/marathon data/ehr/marathon_singles")
-    ap.add_argument("--families", nargs="+", default=FAMILIES, choices=FAMILIES)
+    ap.add_argument("--families", nargs="+", default=FAMILIES + VARIANT_FAMILIES, choices=FAMILIES + VARIANT_FAMILIES)
     ap.add_argument("--levels", nargs="+", type=int, default=[0, 2])
     ap.add_argument("--limit", type=int, default=1, help="tasks per (family, level); 0 = all")
     ap.add_argument("--harnesses", nargs="+",

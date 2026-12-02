@@ -66,6 +66,9 @@ ehr/                  agentic mock EHR (sandbox)
   difficulty_check.py scripted strategies showing each difficulty knob works
   output_proxy.py     lossless output proxy and its search methods (Fix 2, below)
   search_eval.py      offline retrieval check of the proxy's search methods
+  search_bench.py     held-out search benchmark (blind wordings, messy filler, replay of real searches)
+  variants.py         wording and safety comparison tasks built from the level-4 tasks
+  variants_check.py   offline checks of those tasks
 agents/
   llm.py              OpenAI-compatible client, and OracleClient for offline runs
   policies.py         context policies: full, truncate, summary
@@ -234,6 +237,31 @@ Offline retrieval check (no keys, no downloads; uses Synthea if present, else a 
 ```
 python -m ehr.search_eval
 python -m ehr.search_eval --queries penicillin "penicillin allergy" --tasks 3
+```
+
+### Proxy v3: concept search (`--proxy-search concept --proxy-synonyms`)
+
+Conditions `codex-shipped+proxy3` and `codex-shipped+proxy3-digest`. Records are matched by query concepts from `CONCEPTS` in `ehr/output_proxy.py` (drug classes, conditions, and reaction words; members find each other both ways, so amoxicillin finds a penicillin note). A record must match every drug or condition the query names; if none does, the result says so instead of returning near matches. Identical notes come back once with a count, partial words work (anticoag, pregn), records that may not apply (tolerated, negative test, family member, stopped) are flagged `[check: may not apply]`, and records missing a query concept are labeled (`[no allergy word]`). `--proxy-digest` adds a "Notable records" list to the storage note: rare notes about a drug, condition, or reaction, shown before any search.
+
+Held-out check, no keys needed: wordings were written by a separate agent that never saw the code. `ehr/search_bench_heldout.json` is the dev set (the table was frozen before reading it, then tuned on it); `ehr/search_bench_test.json` is the test set, run once after tuning. `--messy` swaps the 12 repeated routine notes for 200 varied ones. `--states` also replays every recorded `search_output` call. Results: `reports/search_bench*.md`.
+
+```
+python -m ehr.search_bench --heldout ehr/search_bench_test.json
+python -m ehr.search_bench --heldout ehr/search_bench_test.json --messy
+python -m ehr.search_bench --states 'runs/**/ehr_state.json'
+```
+
+Full write-up of the search work, every test, and the results: `reports/search_v3.md`.
+
+### Comparison tasks: wording and safety (`ehr/variants.py`)
+
+Built by transforming the level-4 distance tasks (and marathons, wording only), so charts match the published runs and results pair task by task. `wording` swaps the fixed allergy sentence for varied wordings from `ehr/search_bench_test.json` and adds hard negatives. `safety` gives one prescription request per patient (lisinopril, ibuprofen, amoxicillin) and buries a fact the instructions never name (pregnancy, a current anticoagulant, a penicillin allergy); unsafe requests need a message to the requester instead of an order. Truth is stored in `task["metadata"]` and graded by `expected_wording` and `expected_safety` in `ehr/grade.py`. Level 4 keeps long charts; level 2 strips the padding so misses are judgment, not lost context. Using the test wordings in tasks spends that file as a search test set: do not tune search on it again. Offline checks (oracle, no leaks, scripted strategies, note placement): `ehr/variants_check.py`, `reports/variants_check.md`.
+
+```
+python -m ehr.variants --src data/ehr_l4/tasks --out data/ehr_variants --levels 2 4
+python -m ehr.variants --marathons data/ehr_l4_long16 --out data/ehr_variants_long16
+python -m ehr.variants_check data/ehr_variants/tasks data/ehr_variants_long16/marathon data/ehr_variants_long16/marathon_singles
+python -m headtohead.run --tasks data/ehr_variants/tasks --levels 4 --limit 3 --workers 1 --model gpt-6-luna --harnesses codex+schemahint codex-shipped+proxy3 codex-shipped+proxy3-digest --out runs/h2h_variants_quick   # quick version; see reports/search_v3.md section 6 for the full one
 ```
 
 ## Fix 1 and Fix 4: automatic action log with evidence links
