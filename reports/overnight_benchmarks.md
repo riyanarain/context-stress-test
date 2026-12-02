@@ -180,3 +180,11 @@ lane restarted at 06:44. As of 07:00, 3 of 15 task types are done at 128K for ea
 The Canvas zeros are coverage failures: each condition found only part of the rows (CanvasArrangeExam: 74 courses in
 the answer; production's run failed on a date format, proxy listed 21, proxy + search 15, lab 0). Expected finish for
 the rest of 128K, then 8K, then lab + hint: 3-6pm Dec 2, with the laptop awake.
+
+**Update, 10:50am.** The 8K and 128K LOCA passes finished, but 82 runs in 10 of the 15 task types ran without a
+required MCP server (google_cloud, google_sheet, woocommerce, snowflake or calendar). LOCA starts these with
+`uv --directory mcp_convert run`, which built an environment with MCP SDK 2, and they crashed on startup. The
+morning's "skip a broken server" change kept the task going without them, so the agent quit early and scored 0.
+Those runs are marked `server_error` and are rerunning. The runner now starts these servers with LOCA's own Python
+and counts any run with a missing server as an error, never "completed." Valid so far: CanvasArrangeExam,
+CanvasListTest, CourseAssistant, ApplyPhDEmail and ExcelMarketResearch at both scales.

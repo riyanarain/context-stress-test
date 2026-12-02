@@ -97,6 +97,13 @@ def run_job(args, scale, state, cfg, cond, out: Path) -> dict:
                 c["command"] = sys.executable
             elif c.get("command") in ISOLATED_TOOLS:
                 c["command"] = ISOLATED_TOOLS[c["command"]]
+            elif c.get("command") == "uv" and "run" in c.get("args", []):
+                # `uv --directory mcp_convert run python server.py` builds an env with MCP SDK 2, which these servers
+                # don't support; run the script with this environment's Python (mcp 1.12) from the same folder.
+                a = c["args"]
+                c["cwd"] = a[a.index("--directory") + 1] if "--directory" in a else c.get("cwd")
+                rest = a[a.index("run") + 1:]
+                c["command"], c["args"] = sys.executable, rest[1:] if rest and rest[0] == "python" else rest
             elif c.get("command") == "uvx":  # uvx pulls the newest MCP SDK, which LOCA's servers (cli-mcp-server) don't support
                 c["args"] = ["--with", "mcp<2", *c.get("args", [])]
         user_prompt, _ = env.reset()  # what LOCA's tool wrapper calls the user prompt
@@ -125,6 +132,12 @@ def run_job(args, scale, state, cfg, cond, out: Path) -> dict:
             run = json.loads((run_dir / "run.json").read_text())
         except json.JSONDecodeError:
             pass
+    slog = jdir / "proxy_state.servers.log"
+    skipped = sorted({l.split("skipping MCP server ")[1].split(":")[0] for l in (slog.read_text().splitlines() if slog.exists() else [])
+                      if "skipping MCP server " in l})
+    if skipped:  # the agent ran without some of the task's tools: not a valid result
+        return {**row, "status": "server_error", "error": f"MCP servers failed to start: {skipped}", "accuracy": 0.0,
+                "run_dir": str(run_dir) if run_dir else None, "seconds": round(time.time() - t0, 1)}
     try:
         _, reward, _, _, info = env.step("claim_done")
         feedback = str(info)[:2000]
@@ -174,12 +187,12 @@ def main() -> None:
         print(report(out))
         return
     results = out / "results.jsonl"
-    done = set()
+    latest = {}
     if results.exists():
         for line in results.read_text().splitlines():
             r = json.loads(line)
-            if r["status"] == "completed":
-                done.add(r["job"])
+            latest[r["job"]] = r["status"]
+    done = {j for j, st in latest.items() if st == "completed"}  # the latest row decides, so a job can be invalidated
     jobs = [(s, k, c, h) for s, k, c in load_jobs(args.scales, set(args.states), args.tasks) for h in args.harnesses
             if job_id(s, k, c, h) not in done]
     print(f"{len(jobs)} runs to do ({len(done)} already completed)", flush=True)
