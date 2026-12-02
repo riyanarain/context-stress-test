@@ -14,6 +14,12 @@ Model gpt-6-luna, 48K window, subscription lane, one worker per lane. Run with `
 | Wording/safety level 2 | Level 2 (the whole chart fits) separates lost context from bad judgment | 20 wording + 20 safety, level 2 | production, all fixes | 80 |
 | Wording/safety, full sample | The quick run had 3 tasks per family | 20 wording + 20 safety, level 4 | all fixes | 40 |
 
+**Outside baselines are blocked.** A one-task smoke test failed for both before the agent started.
+`codex-scroll` stops with `FileNotFoundError` on `lib/agent_context_manager/baselines/scroll/VENDORED.md`,
+and the release has no `baselines/` folder at all. `codex-clm` times out after 60 s handshaking with its own
+`clm` MCP server. Both look like packaging problems in ours 2026.11.20 (31b5c1e6), so the queue skips them
+unless `runs/logs/baselines_ok` exists. Report both to Yucheng with the schema crash.
+
 ## How the long marathons are built
 
 There is no Synthea data on this machine, so `ehr/join_marathons.py` joins existing marathons instead of
