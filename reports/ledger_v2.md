@@ -1,6 +1,6 @@
 # Ledger v2: why the action log underperformed, and three pushed records
 
-Work from Dec 1, branch `ledger-v2` (from `proxy-v2-all`). No agent runs were made for this report. Everything below comes from the logs of the Dec 1 runs and from offline replays of their call logs.
+Work from Dec 1, branch `ledger-v2` (from `proxy-v2-all`). The diagnosis and the options come from the logs of the Dec 1 runs and from offline replays of their call logs. The last results section reports two agent reruns made afterwards.
 
 ## Summary
 
@@ -11,7 +11,8 @@ Work from Dec 1, branch `ledger-v2` (from `proxy-v2-all`). No agent runs were ma
 - With three marathons per condition, the gap (40 of 48 against 48 of 48) is not evidence that the ledger hurts. The misses cluster in two marathons, and at the marathon level the comparison is 1 of 3 perfect against 3 of 3 (Fisher p = 0.4).
 - We built three server options that push short records into results Codex reads anyway, instead of waiting for it to pull: `--ledger-push`, `--ledger-finish`, and `--ledger-gap` (a process nudge). Replays show that `--ledger-gap` would have flagged every one of the 4 buried-allergy orders at the moment they were placed.
 - A proxy-side fix for the same mechanism, `--proxy-findable` (variant `findable`), puts the words Codex filters on into the proxy tools' descriptions. Applied to all 48 tool lookups in the Dec 1 production rollouts, it raises the lookups that return `search_output` from 41 to 44; the 3 it adds are the narrow post-compaction lookups before the missed tasks, and the other 4 look for specific tools by name.
-- Recommended next runs: a same-day `codex-shipped+proxy` control, then `codex-shipped+proxy+ledger-gap`, then `codex-shipped+proxy+ledger2`.
+- Rerun of the two failed marathons with `codex-shipped+proxy+findable+ledger2`: 14 of 16 and 16 of 16 (before: 13 and 11). Codex searched in every distance task, including after compactions; the two remaining misses were a swapped pair of orders and the diabetes session note, not lost information. Two runs, chosen because they had failed.
+- Recommended next runs: a same-day `codex-shipped+proxy` control, then `findable` alone and `ledger2` alone to separate the two, then `codex-shipped+proxy+ledger-gap`.
 
 ## Data
 
@@ -184,6 +185,30 @@ This is a prediction about lookups, not about behavior: whether Codex then searc
 
 Identity check: replaying every logged job on this machine (45 jobs across the h2h, labhint, ledger and search sets) through the code before and after this change, with the original flags, gives identical `tools/list`, results and state files in all of them (with a fixed `PYTHONHASHSEED`: proxy v2 with bm25 and synonyms gives slightly different results under different hash seeds, before and after this change alike). Tests: `tests/test_findable.py`.
 
+## Rerun of the two failed marathons with `findable` and `ledger2`
+
+Dec 1, evening. We reran only the two log-only marathons that had misses, once each, with `codex-shipped+proxy+findable+ledger2` (proxy v1, findable tool descriptions, pushed earlier actions on re-read, and the finish record). Same model (gpt-6-luna), 48K window, same task files. Another experiment shared the machine and the ChatGPT quota during the second run, which made it slower (22 minutes) but should not change the result.
+
+| Marathon | Log only (`+ledger`) | Rerun (`+findable+ledger2`) |
+|---|---|---|
+| `ehr_l4_long` marathon 000 | 13 of 16 | 14 of 16 |
+| `ehr_l4_long16` marathon 000 | 11 of 16 | **16 of 16** |
+| Both | 24 of 32 | 30 of 32 |
+
+What changed, from `headtohead.calls` and the rollouts:
+
+- **Codex searched in every distance task.** In `ehr_l4_long16` marathon 000 it called `search_output` in tasks 3, 7, 11 and 15. Before, it skipped tasks 7 and 11 after a compaction and missed 4 patients' allergies there. This time there were again 4 compactions (in tasks 4, 9, 12 and 16), and search still followed each one.
+- **The lookups kept finding the search tool.** In `ehr_l4_long` marathon 000, Codex looked tools up 8 times, 5 of them after compactions, and every lookup but one returned `search_output`. The exception was a narrow lookup for the cancel tool.
+- **The pushed log was used.** Codex called `list_my_actions` 6 and 9 times in the two reruns, against 0 and 4 times on the same marathons before.
+- **The session note survived compaction** in all 8 summaries (4 of 4 in each run).
+
+The two misses that remain are not lost information:
+
+- `ehr_l4_long` task 15 (distance): Codex searched, then swapped two patients' orders: amoxicillin went to P0312, who has the allergy, and azithromycin to P0081. The allergy was found; the decision attached it to the wrong patient.
+- `ehr_l4_long` task 10 (distractor): the diabetes follow-up session note, booked as a diabetes follow-up instead of an annual wellness visit. Every production condition missed this note at least once on Dec 1.
+
+Reading: on these two marathons, the failures moved from "the agent could not find the information" to decision and instruction-following errors. This is two runs of a combined condition, chosen because they had failed before, so it cannot separate `findable` from `ledger2` and it is not an unbiased estimate of either. It is consistent with the diagnosis above: once the search tool stays findable after compaction, the buried-allergy misses stop.
+
 ## Risks and limits
 
 - The gap nudge edges toward a guardrail: it tells the agent something it skipped. It names what was not read, not what to do, and blocks nothing, but a gain from it says more about process checks than about context management. Keep it as its own condition.
@@ -195,6 +220,6 @@ Identity check: replaying every logged job on this machine (45 jobs across the h
 
 ## Next steps
 
-- Run the findability fix (above) against a same-day proxy control.
+- Run `findable` and `ledger2` separately, on all three marathons, against a same-day proxy control. The rerun combined them.
 - Check whether Riya's Codex build also defers MCP tools (`ALL_TOOLS` lookups in her rollouts). If not, the 48 of 48 baseline is not comparable.
 - Arm each marathon task's inbox events at that task's first inbox read, not the session's, so later amendments arrive as intended.
