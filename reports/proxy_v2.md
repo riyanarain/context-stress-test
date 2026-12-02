@@ -64,6 +64,9 @@ Marathon results, subtasks correct out of 16. Set A is `ehr_l4_long` (one marath
 | `codex-shipped+proxy2-full` (fixes 2, 3, 5) | production | 16 | 14 | paused | 30 of 32 so far | paused |
 | `codex-shipped+proxy2-full+ledger` (fixes 1 to 5) | production | | | | queued | queued |
 | `codex-shipped+proxy+findable+ledger2` | production | 14 | 16 | 16 | **46 of 48** | **20 of 20** |
+| `codex-shipped+proxy3` (concept search, branch `search-v3`) | production | 16 | 15 | 16 | 47 of 48 | 20 of 20 |
+| `codex-shipped+proxy3p` (concept search + patient labels, branch `all-v3`) | production | 16 | 16 | 16 | **48 of 48** | **20 of 20** |
+| `codex-shipped+proxy3p+findable+ledger2` (branch `all-v3`) | production | 15 | 16 | 16 | 47 of 48 | 20 of 20 |
 
 What the misses were:
 
@@ -78,6 +81,12 @@ These are small samples. By marathon, log only is 1 of 3 perfect against the bas
 Analysis of the log-only runs (branch `ledger-v2`, `reports/ledger_v2.md`, not yet merged) found the cause of the buried-allergy misses in production runs. Production Codex runs in code mode with deferred tools: the MCP tool list is not in the prompt, and Codex finds tools by filtering the tool list with a regex. After a compaction it looks tools up again, sometimes with a narrow filter such as `/allerg|patient|encounter|medication|order|note/`. The v1 `search_output` description matches none of those words, so the search tool dropped out of view; Codex then read a chart preview that said "Use search_output with handle OUT-7" and ordered amoxicillin anyway. Across 21 production distance tasks, Codex searched exactly in the 19 where its latest lookup had returned `search_output`.
 
 This affects every proxy condition, not only the log. The fix being built on `ledger-v2` gives the proxy tools descriptions that contain the words Codex filters on (`findable`), plus two ways to show the log without Codex asking for it (`ledger2`: earlier actions shown when a patient is read again, and a summary of the task's actions at `finish`). We then ran `codex-shipped+proxy+findable+ledger2` once on each marathon and on the 20 single tasks: 46 of 48 (14, 16, 16; the plain log got 13, 11, 16) and 20 of 20. Codex searched in every distance task, including after each compaction, and the buried-allergy misses stopped. The two remaining misses were a swapped pair of orders (the allergy was found but attached to the wrong patient) and the diabetes session note. The condition combines two changes, so it cannot separate `findable` from `ledger2`, and without a same-day proxy v1 control the safe claim is that it matches proxy v1 (48 of 48, 20 of 20) and removes the plain log's drop. Details: `reports/ledger_v2.md` on branch `ledger-v2`.
+
+## Proxy v3 and patient labels
+
+Branch `search-v3` adds a concept search (`proxy3`): drug classes and allergy words match both ways, a named drug must match or the result says nothing does, repeated notes collapse, and notes that may not apply are flagged; see `reports/search_v3.md`. Branch `all-v3` merges it with `findable` and `ledger2` and adds patient labels (`proxy3p`): a patient ID in `filter` limits search to that patient's stored outputs, and every result names the patient of each handle. Patient labels fixed the two misses we traced to search in the merged condition: a patient-ID filter that matched nothing (records do not contain the ID), and a swapped pair of orders after correct searches, where results named only the handle.
+
+With patient labels, search only (`codex-shipped+proxy3p`) got 48 of 48 and 20 of 20 on the same day as the other runs, matching the proxy v1 baseline. Adding `findable+ledger2` on top got 47 of 48 and 20 of 20; its one miss, like the only remaining miss in most production conditions, was the diabetes follow-up session note. One run per task.
 
 ## Reproduce
 
