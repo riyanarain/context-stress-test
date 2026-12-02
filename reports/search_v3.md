@@ -333,3 +333,22 @@ E19045  2010-08-29  ambulatory  Encounter for problem  provider DR011
 Calls 256 to 258 (P0179, P0422, P0644) now say "No records in the stored outputs of P0179 mention penicillin-class", which is correct for those charts. In the two single tasks above, 9 of the 16 empty patient-filtered searches now return the patient's penicillin allergy note; the other 7 still return no match.
 
 Flag off, byte for byte: all 136 logged jobs under `~/context-stress-test*/runs/*/jobs` (copied to a temp folder first) were replayed through `serve()` (initialize, `tools/list`, every logged call) with the code before this change (46a5229) and after, with `PYTHONHASHSEED=0`. Transcripts and final state files are identical in all 136, and every replay reproduces the logged actions and stored outputs. With the flag on, the 45 proxy v2 jobs keep their logged actions, and the longest proxy result is 6,280 characters. Not tested with an agent yet. Tests: `tests/test_patient_labels.py`.
+
+## 9. Agent results on the standard tasks (Dec 1, evening)
+
+Production Codex, gpt-6-luna, 48K window, one run per task, on the same three 16-task marathons (A = `ehr_l4_long` 000, B = `ehr_l4_long16` 000 and 001) and 20 level-4 single tasks as the rest of the project. Baseline: production + proxy v1 got 48 of 48 and 20 of 20 in Riya's earlier runs.
+
+| Condition | A 000 | B 000 | B 001 | Marathons | 20 single tasks |
+|---|---|---|---|---|---|
+| `codex-shipped+proxy3` | 16 | 15 | 16 | 47 of 48 | 20 of 20 |
+| `codex-shipped+proxy3+findable+ledger2` | 16 | 14 | 15 | 45 of 48 | stopped (superseded) |
+| `codex-shipped+proxy3p` (with patient labels) | 16 | 16 | 16 | **48 of 48** | **20 of 20** |
+| `codex-shipped+proxy3p+findable+ledger2` | 15 | 16 | 16 | 47 of 48 | 20 of 20 |
+
+- `proxy3`: the one miss was the diabetes follow-up session note (B 000, task 16). One B 000 run stalled on a model request with 15 of 16 tasks done; we stopped it and reran that marathon from the start (the table shows the rerun).
+- `proxy3+findable+ledger2`: two of its three misses were the bugs in section 8 (B 000 tasks 3 and 15); the third was a distractor threshold slip (B 001 task 2). Its single tasks were stopped once the fix was ready.
+- `proxy3p`: no misses.
+- `proxy3p+findable+ledger2`: one miss, the diabetes follow-up session note (A 000 task 14, two patients). No allergy or search misses.
+- Average tool calls per single task: 30 (`proxy3`), 31 (`proxy3p`), 31 (`proxy3p+findable+ledger2`), the lowest of any condition in the project.
+
+Reading: with patient labels, the search-only condition matched the proxy v1 baseline on every task, on the same day as the other runs. Adding findable descriptions and the pushed log on top did not help on these tasks (47 against 48, within noise); these tasks rarely need the agent to look back at its own earlier actions, which is what the log is for. The only miss left in both fixed conditions is the diabetes session note, an instruction-following error that every production condition made at least once on Dec 1. One run per task: a difference of one subtask between conditions is not meaningful on its own.
