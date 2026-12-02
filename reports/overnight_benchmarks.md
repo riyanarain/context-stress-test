@@ -11,6 +11,7 @@ important steps first, and each step retries once, 10 minutes later, if any job 
 |---|---|---|---|---|---|
 | horizon | long32, long48 | Our longest run was 16 tasks. Does accuracy fall off past that, and does the task-3 note still hold at task 30 and 46? | 1 marathon each, 32 and 48 subtasks | production, BEST | 4 |
 | horizon | prod_l4_long, prod_l4_long16 | Same-day control and a bigger sample on the existing 16-task marathons (BEST already ran on them today) | 3 marathons | production | 3 |
+| horizon | long32_rep2, long32_rep3 | Repeats, as the lab paper does (3 seeds) | Horizon-32 | production, BEST | 4 |
 | horizon | long32_more, long48_more, long32_lab, long48_lab | Lower priority: proxy v1 and the lab release at the long horizons | 2 marathons | proxy v1, lab + schema hint | 4 |
 | variants | variants_floor_l4 | Production alone was never run on the new tasks | 20 wording + 20 safety, level 4 | production | 40 |
 | variants | variants_proxy1_l4 | Do the new tasks lean on our hand-written concept table? Proxy v1 has literal search and no table | same | proxy v1 | 40 |
@@ -25,6 +26,34 @@ takes about 3-4 h.
 and the release has no `baselines/` folder at all. `codex-clm` times out after 60 s handshaking with its own
 `clm` MCP server. Both look like packaging problems in ours 2026.11.20 (31b5c1e6). Report both to Yucheng
 with the schema crash, and list them as a limitation if they aren't fixed.
+
+## How this lines up with the lab's ADAPT paper
+
+The lab's paper (Jiang et al., "Dynamic Context Management via On-the-Fly Data Structure Design in Agent
+Harnesses") is what the `codex` harness in `ours` runs: ADAPT on top of Codex. Its setup and ours:
+
+| | ADAPT paper | Us |
+|---|---|---|
+| Model, effort, budget | gpt-6-luna, medium, 48K working context, 10K-token tool output cap | gpt-6-luna, medium (checked in run.json), 48K |
+| Codex | CLI 0.159.0 | 0.159.0 |
+| Axes | data volume (LOCA-Bench, 8K-512K env tokens) and horizon (WideSearch, WANDR, SLIDERS) | data volume (levels 2 and 4) and horizon (16, 32, 48 subtasks) |
+| Repeats | 3 seeds per LOCA-Bench setting | 1 run per marathon; Horizon-32 now gets 3 |
+| Baselines | Codex, Codex w/o code-only mode, + CLM, + Scroll | production, lab (ADAPT); CLM and Scroll don't start in this release |
+| Metrics | accuracy/F1, input tokens, gold-answer coverage (in final answer / available but omitted / never available), repetitive work, early stop | exact match and F1 per subtask; tokens are recorded but not yet reported |
+
+What to take from it:
+
+- **Our proxy is close to their "w/o data structure design" ablation:** it keeps every tool result and lets the
+  agent retrieve it, without designing data structures. On LOCA-Bench that ablation is within a few points of
+  full ADAPT at most scales. That's the right frame for "a tool-layer proxy vs. the lab's harness."
+- **Their coverage split is our main question.** "Available but omitted" vs. "never available" is lost context
+  vs. bad judgment. We can compute it from each run's `call_log` (was the buried allergy or note ever returned to
+  the agent before the miss?) without new runs. Repetitive work and early stops also come from the logs, and
+  tokens from `usage`. Build this report from tonight's runs.
+- **The schema crash likely comes from ADAPT's type widening.** Appendix A.2 widens a field's type to unions like
+  `int | str | None`, which as JSON Schema is a list-valued `"type"`, the pattern behind every crash.
+- `codex-shipped-direct` runs (one smoke task completed), but nothing confirms it is the paper's "w/o
+  code-only mode" baseline, so it isn't queued.
 
 ## How the long marathons are built
 

@@ -51,7 +51,10 @@ horizon)
   # (BEST already ran on them today in ~/context-stress-test-v3p/runs/all3p_l4_long*).
   step prod_l4_long data/ehr_l4_long/marathon 4 900 codex-shipped
   step prod_l4_long16 data/ehr_l4_long16/marathon 4 900 codex-shipped
-  # Lower priority: proxy v1 and the lab release at the long horizons.
+  # Gap: one run per horizon. The lab's ADAPT paper runs three seeds per setting; repeat Horizon-32 twice more.
+  step long32_rep2 data/ehr_l4_long32/marathon 4 675 codex-shipped $BEST
+  step long32_rep3 data/ehr_l4_long32/marathon 4 675 codex-shipped $BEST
+  # Lower priority: proxy v1 and the lab release (ADAPT) at the long horizons.
   step long32_more data/ehr_l4_long32/marathon 4 675 codex-shipped+proxy
   step long48_more data/ehr_l4_long48/marathon 4 600 codex-shipped+proxy
   step long32_lab data/ehr_l4_long32/marathon 4 675 codex+schemahint
