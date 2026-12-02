@@ -11,8 +11,9 @@ Usage (normally launched by the agent from an MCP config):
     python -m ehr.mcp_server --task data/ehr/tasks/update-L2-000.json --state /path/state.json
 
 Optional server-side fixes (all off by default): --proxy-budget N stores long
-outputs under handles (ehr/output_proxy.py), and --proxy-findable makes the
-proxy tools findable by keyword tool lookups; --ledger adds list_my_actions, an
+outputs under handles (ehr/output_proxy.py), --proxy-findable makes the
+proxy tools findable by keyword tool lookups, and --proxy-patient-labels names
+each handle's patient in results and lets a patient ID filter scope a search; --ledger adds list_my_actions, an
 automatic action log with evidence links (ehr/ledger.py); --ledger-push,
 --ledger-finish and --ledger-gap append short server records to results the
 agent reads anyway (ledger v2, also in ehr/ledger.py; each implies --ledger).
@@ -155,7 +156,7 @@ def restore_state(env: EHREnv, state: dict) -> None:
 
 def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout, proxy_budget: int = 0,
           proxy_options: dict | None = None, ledger: bool = False, ledger_options: dict | None = None) -> None:
-    """proxy_options go to OutputProxy: v2, search, synonyms, toc, digest, findable (see ehr/output_proxy.py; findable
+    """proxy_options go to OutputProxy: v2, search, synonyms, toc, digest, findable, patient_labels (see ehr/output_proxy.py; findable
     also rewrites list_my_actions' description, and does so even without the proxy).
     ledger_options go to ActionLedger: push, finish, gap (any of them turns the ledger on)."""
     task = json.loads(Path(task_path).read_text())
@@ -211,6 +212,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="describe search_output, read_output, list_outputs (and list_my_actions) with the words agents "
                          "filter tool lists on (patient, chart, encounters, notes, allergies, medications, labs, "
                          "orders), and name the hidden lines and the EHR tools in the note on cut outputs")
+    ap.add_argument("--proxy-patient-labels", action="store_true",
+                    help="with --proxy-v2: a search filter (or query word) that is a patient ID searches only that "
+                         "patient's stored outputs, and search and read results name each handle's tool and patient")
     ap.add_argument("--ledger", action="store_true",
                     help="add list_my_actions: an automatic log of write actions with evidence links (ehr/ledger.py)")
     ap.add_argument("--ledger-push", action="store_true",
@@ -228,7 +232,8 @@ def main() -> None:
     args = build_parser().parse_args()
     serve(args.task, args.state, proxy_budget=args.proxy_budget,
           proxy_options={"v2": args.proxy_v2, "search": args.proxy_search, "synonyms": args.proxy_synonyms,
-                         "toc": args.proxy_toc, "digest": args.proxy_digest, "findable": args.proxy_findable},
+                         "toc": args.proxy_toc, "digest": args.proxy_digest, "findable": args.proxy_findable,
+                         "patient_labels": args.proxy_patient_labels},
           ledger=args.ledger,
           ledger_options={"push": args.ledger_push, "finish": args.ledger_finish, "gap": args.ledger_gap})
 

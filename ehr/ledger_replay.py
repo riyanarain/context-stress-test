@@ -48,8 +48,9 @@ def make_session(task: dict, flags: dict, options: dict | None = None):
     if flags.get("proxy_budget"):
         proxy = OutputProxy(flags["proxy_budget"], v2=flags.get("proxy_v2", False),
                             search=flags.get("proxy_search", "literal"), synonyms=flags.get("proxy_synonyms", False),
-                            toc=flags.get("proxy_toc", False),
-                            findable=flags.get("proxy_findable", False))
+                            toc=flags.get("proxy_toc", False), digest=flags.get("proxy_digest", False),
+                            findable=flags.get("proxy_findable", False),
+                            patient_labels=flags.get("proxy_patient_labels", False))
     opts = {k: bool((options or {}).get(k) or flags.get(f"ledger_{k}")) for k in OPTIONS}
     ledger = ActionLedger(**opts) if (flags.get("ledger") or any(opts.values())) else None
     return env, (lambda name, args: call_tool(env, proxy, name, args, ledger))

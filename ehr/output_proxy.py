@@ -29,6 +29,14 @@ output says which lines are hidden and that search_output and read_output are
 tools on the EHR server. Production Codex in code mode looks MCP tools up that
 way and lost search_output after a compaction (reports/ledger_v2.md).
 
+patient_labels=True (server flag --proxy-patient-labels, needs v2) ties every handle to
+its patient. A search filter (or a query word) that is a patient ID such as P1022
+limits the search to that patient's stored outputs, instead of requiring the ID
+inside each record (records in a chart never repeat it; only the header line
+does). Results from one handle, read_output pages, and the note on a cut output
+name the handle's tool and patient, as in "OUT-35 (get_encounters P0536) line 885:",
+so an agent never has to remember which handle held whose chart.
+
 Every result the proxy returns fits in the budget, so the harness never
 truncates proxy output.
 """
@@ -155,6 +163,8 @@ this that these those not no any all patient patients""".split())
 
 _TOKEN = re.compile(r"[a-z0-9]+")
 _DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+_PATIENT_ID = re.compile(r"\bP\d{4}\b", re.IGNORECASE)  # this EHR's patient IDs (P0001 ...)
+_HEADER_PATIENT = re.compile(r"\bfor (P\d{4})\b")  # a list tool's header line, like "Encounters for P0536 (921):"
 _SPLIT_TERMS = re.compile(r"\s*(?:,|;|\||\bOR\b)\s*", re.IGNORECASE)
 _SUFFIXES = ("ations", "ation", "ically", "ical", "ings", "ing", "ies", "ied", "ic", "es", "ed", "ly", "s", "y", "e")
 
@@ -275,9 +285,11 @@ def table_of_contents(text: str, max_chars: int = 900) -> str:
 class OutputProxy:
     def __init__(self, budget_chars: int = 8000, store: dict | None = None, v2: bool = False,
                  search: str = "literal", synonyms: bool = False, toc: bool = False, top_k: int = 8,
-                 top_k_all: int = 24, digest: bool = False, findable: bool = False):
+                 top_k_all: int = 24, digest: bool = False, findable: bool = False, patient_labels: bool = False):
         if search not in SEARCH_METHODS:
             raise ValueError(f"unknown search method {search!r}; known: {SEARCH_METHODS}")
+        if patient_labels and not v2:
+            raise ValueError("patient_labels needs v2 (every result stored with its tool and arguments)")
         self.budget = budget_chars
         self.store: dict[str, str] = store if store is not None else {}
         self.meta: dict[str, dict] = {}  # handle -> {"tool", "args", "label"}
@@ -287,6 +299,7 @@ class OutputProxy:
         self.toc = toc
         self.digest = digest  # v3: list rare notes about drugs, conditions, or reactions in the storage note
         self.findable = findable  # descriptions and cut-output note that keyword tool lookups find
+        self.patient_labels = patient_labels  # results name each handle's patient; a patient ID filter scopes search
         self.top_k = top_k  # bm25 results for one handle
         self.top_k_all = top_k_all  # bm25 results when searching every stored output
         self._records: dict[str, tuple] = {}  # handle -> split_records cache
@@ -294,7 +307,7 @@ class OutputProxy:
 
     # ------------------------------------------------------------ tool specs
     def tool_specs(self) -> list[tuple]:
-        return proxy_tool_specs(self.v2, self.method, self.synonyms, self.findable)
+        return proxy_tool_specs(self.v2, self.method, self.synonyms, self.findable, self.patient_labels)
 
     # ------------------------------------------------------------ storing
     def _fit(self, lines: list[str], start: int = 0, budget: int | None = None) -> tuple[list[str], int]:
@@ -349,6 +362,25 @@ class OutputProxy:
         first = self.store[handle].splitlines()[0] if self.store[handle] else ""
         return first[:80]
 
+    def owner(self, handle: str) -> tuple[str, str]:
+        """(tool, patient ID) a stored output came from; either may be empty. The patient comes from the call's
+        patient_id argument, or else from a header line such as 'Encounters for P0536 (921):'."""
+        m = self.meta.get(handle) or {}
+        tool = str(m.get("tool") or "")
+        pid = str((m.get("args") or {}).get("patient_id") or "").strip().upper()
+        if not pid:
+            first = self.store[handle].split("\n", 1)[0] if self.store.get(handle) else ""
+            hm = _HEADER_PATIENT.search(first)
+            pid = hm.group(1) if hm else ""
+        return tool, pid
+
+    def tag(self, handle: str) -> str:
+        """The handle, plus its tool and patient when patient_labels is on: 'OUT-35 (get_encounters P0536)'."""
+        if not self.patient_labels:
+            return handle
+        bits = " ".join(b for b in self.owner(handle) if b)
+        return f"{handle} ({bits})" if bits else handle
+
     def wrap(self, text: str, tool: str | None = None, args: dict | None = None) -> str:
         self.last_handle = None
         body, alerts = text, ""
@@ -367,8 +399,8 @@ class OutputProxy:
         if self.findable:
             how = (f"search_output (with handle {handle}, or without a handle to search every stored output)"
                    if self.v2 else f"search_output (handle {handle} and a query)")
-            note = (f"\n[Output stored as {handle}: {len(lines)} lines, about {len(body) // 4:,} tokens. Only lines 0 to "
-                    f"{end - 1} are shown; lines {end} to {len(lines) - 1} are hidden. To see them, "
+            note = (f"\n[Output stored as {self.tag(handle)}: {len(lines)} lines, about {len(body) // 4:,} tokens. Only "
+                    f"lines 0 to {end - 1} are shown; lines {end} to {len(lines) - 1} are hidden. To see them, "
                     f"call the EHR server's {how} to find text such as a drug, allergy or diagnosis, or read_output "
                     f"(handle {handle}, offset, limit) to read a range of lines.")
             if self.v2 and self.toc:
@@ -381,7 +413,7 @@ class OutputProxy:
                     note += "\n" + notable
             note += "]"
         elif self.v2:
-            note = (f"\n[Output stored as {handle}: {len(lines)} lines, about {len(body) // 4:,} tokens. Only lines 0 to "
+            note = (f"\n[Output stored as {self.tag(handle)}: {len(lines)} lines, about {len(body) // 4:,} tokens. Only lines 0 to "
                     f"{end - 1} are shown. Use search_output (with handle {handle}, or without a handle to search every "
                     f"stored output) to find specific text, or read_output to read a range of lines.")
             if self.toc:
@@ -508,6 +540,10 @@ class OutputProxy:
     def search(self, args: dict) -> str:
         if self.original:
             return self._search_v1(args)
+        if self.patient_labels and self.method in ("records", "bm25", "concept"):
+            scoped = self._patient_scope(args)
+            if scoped is not None:
+                return scoped
         handle = self._handle(args, required=not self.v2)
         query = str(args.get("query") or "").strip()
         handles = [handle] if handle else sorted(self.store, key=_handle_key)
@@ -521,6 +557,68 @@ class OutputProxy:
         if self.method == "concept":
             return self._search_concept(handles, query, args, labeled=handle is None)
         return self._search_records(handles, query, args, labeled=handle is None)
+
+    def _patient_scope(self, args: dict) -> str | None:
+        """patient_labels: a filter that is a patient ID, or patient IDs among the query words, limit the search to
+        stored outputs of those patients (by the call's patient_id or the output's header line), plus records that
+        name the patient in outputs that belong to no patient (inbox messages). None when no patient ID is given."""
+        flt = str(args.get("filter") or "").strip()
+        query = str(args.get("query") or "")
+        pids = [flt.upper()] if _PATIENT_ID.fullmatch(flt) else []
+        pids += [m.group(0).upper() for m in _PATIENT_ID.finditer(query)]
+        pids = list(dict.fromkeys(pids))
+        if not pids:
+            return None
+        rest = re.sub(r"\s+", " ", _PATIENT_ID.sub(" ", query)).strip(" ,;|")
+        if not rest:
+            raise ValueError(f"query is required: {', '.join(pids)} limits the search to that patient's stored outputs; "
+                             "also say what to find, such as penicillin")
+        handle = self._handle(args, required=False)
+        pool = [handle] if handle else sorted(self.store, key=_handle_key)
+        owned = [h for h in pool if self.owner(h)[1] in pids]
+        unowned = [h for h in pool if not self.owner(h)[1]]
+        who = " and ".join(pids)
+        if handle and not owned and not unowned:
+            return f"{self.tag(handle)} is not a stored output of {who}; nothing searched."
+        if not owned and not unowned:
+            return f"No stored outputs of {who} yet. Read the patient's chart first, then search again."
+        names = [self.tag(h) for h in owned]
+        listed = ", ".join(names[:8]) + (f", and {len(names) - 8} more" if len(names) > 8 else "")
+        if owned:
+            prefix = (f"[Search limited to {who}: {len(owned)} stored output{'s' if len(owned) != 1 else ''}: {listed}"
+                      + (f", plus records naming {who} in outputs that belong to no patient" if unowned else "") + ".]")
+        else:
+            prefix = (f"[No stored outputs of {who} yet (read the patient's chart first); searched only records naming "
+                      f"{who} in outputs that belong to no patient.]")
+        new = dict(args, query=rest, filter="")
+        new.pop("handle", None)
+        budget = self.budget
+        self.budget = budget - len(prefix) - 1
+        self._text_scope = ({h: pids for h in unowned}, set(owned), who)
+        try:
+            if self.method == "concept":
+                body = self._search_concept(owned + unowned, rest, new, labeled=True)
+            else:
+                body = self._search_records(owned + unowned, rest, new, labeled=True)
+        finally:
+            self.budget = budget
+            self._text_scope = None
+        return prefix + "\n" + body
+
+    _text_scope: tuple | None = None  # set only during a patient-scoped search
+
+    def _in_scope(self, u) -> bool:
+        """During a patient-scoped search, records of outputs that belong to no patient must name the patient."""
+        if self._text_scope is None:
+            return True
+        need, owned, _ = self._text_scope
+        if u[0] in owned:
+            return True
+        text = "\n".join(u[2]).upper()
+        return any(pid in text for pid in need.get(u[0], ()))
+
+    def _anywhere(self) -> str:
+        return "any stored output" if self._text_scope is None else f"the stored outputs of {self._text_scope[2]}"
 
     def _search_lines(self, handles: list[str], query: str, labeled: bool) -> str:
         if self.method == "fuzzy":
@@ -552,13 +650,14 @@ class OutputProxy:
             n_handles += 1
             for i in hits:
                 block = "\n".join(f"{j}: {lines[j]}" for j in range(max(0, i - 1), min(len(lines), i + 2)))
-                blocks.append(f"{h} ({self.label(h)}) line {i}:\n{block}" if labeled else block)
+                blocks.append(f"{h} ({self.label(h)}) line {i}:\n{block}" if labeled
+                              else f"{self.tag(h)} line {i}:\n{block}" if self.patient_labels else block)
         shown_q = query.lower() if self.method == "literal" else query
         if not blocks:
-            where = handles[0] if not labeled else "any stored output"
+            where = self.tag(handles[0]) if not labeled else "any stored output"
             return f"No lines in {where} contain {shown_q!r}." if self.method == "literal" \
                 else f"No lines in {where} match {shown_q!r}."
-        where = handles[0] if not labeled else f"{n_handles} stored output{'s' if n_handles != 1 else ''}"
+        where = self.tag(handles[0]) if not labeled else f"{n_handles} stored output{'s' if n_handles != 1 else ''}"
         return self._emit(f"{n_hits} matching lines in {where}:", blocks)
 
     def _compile_fuzzy(self, parts, vocab):
@@ -596,7 +695,7 @@ class OutputProxy:
         units = [u for u in self._units(handles)
                  if (not flt or flt in "\n".join(u[2]).lower())
                  and (not since or (u[3] and u[3] >= since))
-                 and (not until or (u[3] and u[3] <= until))]
+                 and (not until or (u[3] and u[3] <= until)) and self._in_scope(u)]
         unit_stems = [set(stems("\n".join(u[2]))) for u in units]
         if not query:
             scored = [(1.0, n) for n in range(len(units))]
@@ -619,15 +718,15 @@ class OutputProxy:
         if sort in ("newest", "oldest"):
             scored.sort(key=lambda x: units[x[1]][3] or "", reverse=sort == "newest")
         if not scored:
-            where = handles[0] if not labeled else "any stored output"
+            where = self.tag(handles[0]) if not labeled else self._anywhere()
             return f"No records in {where} match {query!r}" + (" with those filters." if flt or since or until else ".")
         blocks = []
         for _, n in scored:
             h, start, rec, _ = units[n]
-            head = f"{h} ({self.label(h)}) line {start}:" if labeled else f"line {start}:"
+            head = f"{h} ({self.label(h)}) line {start}:" if labeled else f"{self._line_head(h)}line {start}:"
             blocks.append(head + "\n" + "\n".join(rec))
         n_handles = len({units[n][0] for _, n in scored})
-        where = handles[0] if not labeled else f"{n_handles} stored output{'s' if n_handles != 1 else ''}"
+        where = self.tag(handles[0]) if not labeled else f"{n_handles} stored output{'s' if n_handles != 1 else ''}"
         if self.method == "bm25" and query:
             header = f"Top {len(scored)} of {total} matching records in {where}, best first:"
         else:
@@ -728,6 +827,10 @@ class OutputProxy:
             return ph[0] in seq
         return any(tuple(seq[i:i + n]) == ph for i in range(len(seq) - n + 1))
 
+    def _line_head(self, h: str) -> str:
+        """Prefix for a hit's 'line N:' in a one-handle result: the tagged handle when patient_labels is on."""
+        return f"{self.tag(h)} " if self.patient_labels else ""
+
     def _search_concept(self, handles: list[str], query: str, args: dict, labeled: bool) -> str:
         flt = str(args.get("filter") or "").strip().lower()
         since = str(args.get("since") or "").strip()
@@ -740,7 +843,7 @@ class OutputProxy:
         units = [u for u in self._units(handles)
                  if (not flt or flt in "\n".join(u[2]).lower())
                  and (not since or (u[3] and u[3] >= since))
-                 and (not until or (u[3] and u[3] <= until))]
+                 and (not until or (u[3] and u[3] <= until)) and self._in_scope(u)]
         seqs = [stems("\n".join(u[2]).replace("-", " ")) for u in units]
         vocab = set().union(*map(set, seqs)) if seqs else set()
         concepts = self._query_concepts(query) if query else []
@@ -804,7 +907,7 @@ class OutputProxy:
             g = groups.setdefault(text_key(h, rec), {"members": [], "score": score, "neg": neg, "missing": missing})
             g["members"].append(n)
         if not groups:
-            where = handles[0] if not labeled else "any stored output"
+            where = self.tag(handles[0]) if not labeled else self._anywhere()
             req = [c for c in concepts if c["name"] in required]
             also = []
             for c in req:
@@ -828,7 +931,7 @@ class OutputProxy:
         for g in shown:
             mem = sorted(g["members"], key=lambda m: units[m][3] or "", reverse=True)
             h, start, rec, _ = units[mem[0]]
-            head = f"{h} ({self.label(h)}) line {start}:" if labeled else f"line {start}:"
+            head = f"{h} ({self.label(h)}) line {start}:" if labeled else f"{self._line_head(h)}line {start}:"
             if g["neg"]:
                 head += f"  [check: may not apply ('{g['neg'].group(0)}')]"
             elif g["missing"] and any(cmap[c]["entity"] or not cmap[c].get("typo") for c in g["missing"]):
@@ -840,7 +943,7 @@ class OutputProxy:
                 text += f"\n(same text in {len(mem) - 1} other record{'s' if len(mem) > 2 else ''}{rng})"
             blocks.append(text)
         n_out = len({units[g['members'][0]][0] for g in shown})
-        where = handles[0] if not labeled else f"{n_out} stored output{'s' if n_out != 1 else ''}"
+        where = self.tag(handles[0]) if not labeled else f"{n_out} stored output{'s' if n_out != 1 else ''}"
         n_groups = len(ranked)
         header = (f"{total_recs} matching record{'s' if total_recs != 1 else ''} in {where} "
                   f"({n_groups} distinct), best first" + (f"; top {len(shown)} shown" if n_groups > len(shown) else "") + ":")
@@ -860,7 +963,7 @@ class OutputProxy:
         shown, _ = self._fit(window, budget=self.budget if self.original else self.budget - 200)
         end = offset + len(shown)
         more = f"\n[Lines {end} to {len(lines) - 1} not shown.]" if end < len(lines) else ""
-        text = f"{handle} lines {offset} to {end - 1} of {len(lines)}:\n" + "\n".join(shown) + more
+        text = f"{self.tag(handle)} lines {offset} to {end - 1} of {len(lines)}:\n" + "\n".join(shown) + more
         return text if self.original else self._cap(text)
 
     def list_outputs(self, args: dict) -> str:
@@ -954,9 +1057,10 @@ def _handle_key(h: str) -> tuple:
 
 
 def proxy_tool_specs(v2: bool = False, method: str = "literal", synonyms: bool = False,
-                     findable: bool = False) -> list[tuple]:
+                     findable: bool = False, patient_labels: bool = False) -> list[tuple]:
     """Tool specs (name, description, properties, required) for the proxy tools.
-    findable: descriptions that name what the stored outputs hold (FINDABLE_*); names and arguments unchanged."""
+    findable: descriptions that name what the stored outputs hold (FINDABLE_*); names and arguments unchanged.
+    patient_labels: search_output's description says a patient ID in filter limits the search to that patient."""
     if not v2 and method == "literal" and not synonyms:
         if findable:
             return [(PROXY_TOOL_SPECS[0][0], FINDABLE_SEARCH_V1, *PROXY_TOOL_SPECS[0][2:]),
@@ -982,6 +1086,10 @@ def proxy_tool_specs(v2: bool = False, method: str = "literal", synonyms: bool =
                    "matches. Optional: top_k (default 8 for one handle, 24 for all), filter (text the record must also "
                    "contain), since and until (YYYY-MM-DD), sort (newest or oldest)",
     }[method]
+    if patient_labels and method in ("records", "bm25", "concept"):
+        how = how.replace("filter (text the record must also contain)",
+                          "filter (text the record must also contain, or a patient ID such as P0123 to search only that "
+                          "patient's stored outputs)")
     scope = ("Every tool result is stored, short or long. Omit handle to search all stored outputs; each hit is "
              "labeled with its handle. " if v2 else "")
     syn = ("Queries also match a small built-in table of medical synonyms and drug classes (for example penicillin "

@@ -287,7 +287,8 @@ def tools_for(task: dict, flags: list[str]) -> list[dict]:
 
     ns = build_parser().parse_args(flags)
     proxy = OutputProxy(ns.proxy_budget, v2=ns.proxy_v2, search=ns.proxy_search, synonyms=ns.proxy_synonyms,
-                        toc=ns.proxy_toc, findable=ns.proxy_findable) if ns.proxy_budget > 0 else None
+                        toc=ns.proxy_toc, digest=ns.proxy_digest, findable=ns.proxy_findable,
+                        patient_labels=ns.proxy_patient_labels) if ns.proxy_budget > 0 else None
     ledger = ns.ledger or ns.ledger_push or ns.ledger_finish or ns.ledger_gap
     return tool_list(task, proxy, ledger, ns.proxy_findable)
 
