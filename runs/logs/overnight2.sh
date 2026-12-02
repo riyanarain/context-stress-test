@@ -87,6 +87,8 @@ l2fill)
   step variants_l2 data/ehr_variants/tasks 2 1800 $PROXY $ALL $LAB $LABHINT
   ;;
 marathons)
+  # Waits for the level-2 lane, so at most two lanes (this one and LOCA) share the subscription.
+  until grep -q "lane l2fill done" $LOG 2>/dev/null; do sleep 300; done
   # Dec 2 morning: three Horizon-32 runs for every condition, then repeats of Horizon-48 for every condition.
   # Completed jobs in each folder are skipped, so only the missing conditions run.
   step long32_rep2 $L32 4 675 $PROXY $LAB $LABHINT
