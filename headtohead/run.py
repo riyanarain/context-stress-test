@@ -75,6 +75,8 @@ SERVER_VARIANTS = {
     "proxy2-full": _PROXY2 + ["--proxy-search", "bm25", "--proxy-synonyms", "--proxy-toc"],
     "proxy3": _PROXY2 + ["--proxy-search", "concept", "--proxy-synonyms"],  # concept search (ehr/search_bench.py)
     "proxy3-digest": _PROXY2 + ["--proxy-search", "concept", "--proxy-synonyms", "--proxy-digest"],
+    # proxy3 plus patient labels: a patient ID filter scopes the search, and results name each handle's patient.
+    "proxy3p": _PROXY2 + ["--proxy-search", "concept", "--proxy-synonyms", "--proxy-patient-labels"],
     "ledger": ["--ledger"],  # automatic action log with evidence links (ehr/ledger.py)
     # Ledger v2 (reports/ledger_v2.md): the server pushes short records into results the agent reads anyway.
     "ledger-push": ["--ledger", "--ledger-push"],  # earlier actions on a patient, shown when it is read again
@@ -299,6 +301,7 @@ def main() -> None:
                     default=["codex-shipped", "codex", "codex-shipped+verify", "codex-shipped+proxy"],
                     help="conditions: a harness, or HARNESS+VARIANT[+VARIANT...] (verify: prompt addition; proxy: lossless "
                          "output proxy; proxy2, proxy2-bm25, ...: proxy v2 with one search method each, see SERVER_VARIANTS; "
+                         "proxy3, proxy3p: concept search, proxy3p with patient-scoped search and patient labels; "
                          "ledger: list_my_actions action log; ledger-push, ledger-finish, ledger-gap, ledger2, ledger2-gap: ledger v2; "
                          "findable: proxy and ledger tool descriptions that keyword tool lookups find), "
                          "e.g. codex-shipped+proxy2-full+ledger, codex-shipped+proxy+ledger2 or codex-shipped+proxy+findable")
