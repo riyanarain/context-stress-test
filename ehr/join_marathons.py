@@ -53,7 +53,11 @@ def rename(m: dict, i: int, taken_patients: set[str], next_pid: list[int]) -> di
 
 
 def recompute_affects(marathon: dict, rules: list[dict]) -> list[dict]:
+    # Grading scores the final state, after timed events have fired, so work out which tasks a note
+    # changes in that state too (new potassium results can add or remove messages to a prescriber).
     env = EHREnv(marathon)
+    for ev in env.events:
+        env._apply(ev["effect"])
     subs = marathon["subtasks"]
     base = [RULES[s["family"]](subtask_view(env, s)) for s in subs]
     kept = []
