@@ -266,6 +266,16 @@ python -m ehr.ledger_replay runs/ledger_l4_long16/jobs/marathon-L4-000__codex-sh
 python -m ehr.ledger_replay JOB --all --patients P0055
 ```
 
+### Findable proxy tools (untested with agents)
+
+Production Codex finds deferred MCP tools by filtering its tool list on words such as patient, encounter, note or medication, and after a compaction its narrow lookups stopped returning `search_output` (`reports/ledger_v2.md`). Server flag `--proxy-findable`, runner variant `findable`, off by default: the descriptions of `search_output`, `read_output`, `list_outputs` and `list_my_actions` name what stored outputs hold (a patient's chart: encounters and clinician notes, history, allergies, medications, labs, orders; inbox messages), and the note on a cut output names the hidden lines and the EHR tools. Names, arguments, search behavior and grading are unchanged. It stacks with any proxy or ledger variant (`codex-shipped+proxy+findable`, `codex-shipped+proxy+findable+ledger2`, `codex-shipped+proxy+findable+ledger-gap`, `codex-shipped+proxy2-full+findable`); alone it is rejected. Tests: `tests/test_findable.py`.
+
+Offline check of Codex's real tool lookups against the tool list with and without the flag (read only; needs the `ours` run folders):
+
+```
+python -m headtohead.calls --lookups ~/ours-work/runs/*codex-shipped*
+```
+
 ## Analysis scripts
 
 Miss breakdown: which subtasks each condition missed and why (buried allergy, session note, distractor threshold, crash, other), plus proxy tool use. Run on Riya's machine, where the run folders are:
