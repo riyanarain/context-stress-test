@@ -1,25 +1,39 @@
 # Overnight benchmarks (Dec 1-2, 2026)
 
 Branch `overnight-bench`, off `all-v3` at c2344da (patient labels fix). Checkout: `~/context-stress-test-overnight`.
-Model gpt-6-luna, 48K window, subscription lane, one worker per lane. Run with `runs/logs/overnight.sh`
-(`horizon` and `variants` lanes). BEST = `codex-shipped+proxy3p+findable+ledger2`. Each lane runs its most
-important steps first, and each step retries once, 10 minutes later, if any job didn't complete.
+Model gpt-6-luna, 48K window, subscription lane, one worker per lane. The queue that ran is
+`runs/logs/overnight2.sh` (`horizon`, `variants` and `loca` lanes); `overnight.sh` was the first version, stopped
+at 22:05 after its production Horizon-32 run and 10 variant tasks (reused by the v2 steps). Each step retries
+once, 10 minutes later, if any job didn't complete.
+
+Conditions, most important first:
+
+| Short name | Condition | What it is |
+|---|---|---|
+| production | `codex-shipped` | Codex as shipped |
+| proxy | `codex-shipped+proxy` | proxy v1: long outputs stored, literal search |
+| proxy + search | `codex-shipped+proxy3p` | proxy v2 with concept search and patient labels (47/48 on the 16-task marathons today) |
+| all changes | `codex-shipped+proxy3p+findable+ledger2` | proxy + search, findable tool text, action log (46/48) |
+| lab | `codex` | the lab release (ADAPT), no hint; may crash on list-valued schema types |
+| lab + hint | `codex+schemahint` | lab release with the schema hint; last, only if there's time |
 
 ## What each benchmark is for
 
-| Lane | Step | Gap it addresses | Tasks | Conditions | Runs |
-|---|---|---|---|---|---|
-| horizon | long32, long48 | Our longest run was 16 tasks. Does accuracy fall off past that, and does the task-3 note still hold at task 30 and 46? | 1 marathon each, 32 and 48 subtasks | production, BEST | 4 |
-| horizon | prod_l4_long, prod_l4_long16 | Same-day control and a bigger sample on the existing 16-task marathons (BEST already ran on them today) | 3 marathons | production | 3 |
-| horizon | long32_rep2, long32_rep3 | Repeats, as the lab paper does (3 seeds) | Horizon-32 | production, BEST | 4 |
-| horizon | long32_more, long48_more, long32_lab, long48_lab | Lower priority: proxy v1 and the lab release at the long horizons | 2 marathons | proxy v1, lab + schema hint | 4 |
-| variants | variants_floor_l4 | Production alone was never run on the new tasks | 20 wording + 20 safety, level 4 | production | 40 |
-| variants | variants_proxy1_l4 | Do the new tasks lean on our hand-written concept table? Proxy v1 has literal search and no table | same | proxy v1 | 40 |
-| variants | variants_best_l4 | The quick run had 3 tasks per family | same | BEST | 40 |
-| variants | variants_prod_l2, variants_best_l2 | Level-2 control | 20 wording + 20 safety, level 2 | production, BEST | 80 |
+| Lane | Step | Gap it addresses | Tasks | Conditions |
+|---|---|---|---|---|
+| horizon | long32, long48 | Our longest run was 16 tasks. Does accuracy fall off past that, and does the task-3 note still hold at task 30 and 46? | 1 marathon each, 32 and 48 subtasks | production, proxy + search, all changes, proxy, lab |
+| horizon | prod_l4_long, prod_l4_long16 | Same-day production control on the existing 16-task marathons (the proxy conditions already ran on them today) | 3 marathons | production |
+| horizon | long32_rep2, long32_rep3 | Repeats, as the lab paper does (3 seeds) | Horizon-32 | production, proxy + search, all changes |
+| horizon | long32_labhint, long48_labhint | Lab release with the hint, if time | 2 marathons | lab + hint |
+| variants | variants_floor_l4 | Production alone was never run on the new tasks | 20 wording + 20 safety, level 4 | production |
+| variants | variants_l4 | Full sample (the quick run had 3 per family); proxy v1 tests whether the tasks lean on our concept table | same | proxy, proxy + search, all changes, lab |
+| variants | variants_l2 | Level-2 control | 20 wording + 20 safety, level 2 | production, proxy + search |
+| variants | variants_labhint_l4 | If time | level 4 | lab + hint |
+| loca | 128k, then 8k | Our fix on the lab's own benchmark (ADAPT paper Table 2); starts when the variants lane is done | 15 LOCA task types, seed 0 | production, proxy, proxy + search (proxy2), lab; then lab + hint |
 
-Expected time (from earlier runs): the horizon lane's first seven runs take about 3.5-5.5 h; the variants lane
-takes about 3-4 h.
+On LOCA, "proxy + search" is `proxy2` (every output stored, plain-text search across outputs): concept search
+only recognizes medical concepts and returned nothing for ordinary text, and findable and the action log are
+EHR-server features, so "all changes" has no LOCA version. See `locabench/run_loca.py`.
 
 **Outside baselines are blocked.** A one-task smoke test failed for both before the agent started.
 `codex-scroll` stops with `FileNotFoundError` on `lib/agent_context_manager/baselines/scroll/VENDORED.md`,
