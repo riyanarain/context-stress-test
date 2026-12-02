@@ -10,6 +10,7 @@ Work from Dec 1, branch `ledger-v2` (from `proxy-v2-all`). No agent runs were ma
 - The other misses are ordinary slips seen in other conditions too or unrelated to the ledger: the same two appointment-note misses as `proxy2-full` on the same marathon file, two near-miss date errors, one ignored skip-patient note, and one hold the agent itself said it had dropped.
 - With three marathons per condition, the gap (40 of 48 against 48 of 48) is not evidence that the ledger hurts. The misses cluster in two marathons, and at the marathon level the comparison is 1 of 3 perfect against 3 of 3 (Fisher p = 0.4).
 - We built three server options that push short records into results Codex reads anyway, instead of waiting for it to pull: `--ledger-push`, `--ledger-finish`, and `--ledger-gap` (a process nudge). Replays show that `--ledger-gap` would have flagged every one of the 4 buried-allergy orders at the moment they were placed.
+- A proxy-side fix for the same mechanism, `--proxy-findable` (variant `findable`), puts the words Codex filters on into the proxy tools' descriptions. Applied to all 48 tool lookups in the Dec 1 production rollouts, it raises the lookups that return `search_output` from 41 to 44; the 3 it adds are the narrow post-compaction lookups before the missed tasks, and the other 4 look for specific tools by name.
 - Recommended next runs: a same-day `codex-shipped+proxy` control, then `codex-shipped+proxy+ledger-gap`, then `codex-shipped+proxy+ledger2`.
 
 ## Data
@@ -111,7 +112,7 @@ Options we considered and did not build:
 - A shorter or keyword-rich `list_my_actions` description. The tool was found in lookups; it was not called where it mattered. A description change does not fix that.
 - A per-task filter on `list_my_actions`. Still a pull; the finish record does per-task scoping by push.
 - A digest after every compaction. The server cannot see compactions.
-- A better `search_output` description so narrow lookups find it. Probably useful, but it changes the proxy, not the ledger; see next steps.
+- A better `search_output` description so narrow lookups find it. It changes the proxy, not the ledger, so it is its own flag; see "Findability fix" below.
 
 Tools added for the analysis:
 - `python -m ehr.ledger_replay JOB --gap|--push|--finish|--all [--patients ...]`: replays a job's call log with and without the options and prints each call whose result would differ, with the added text. It checks that the plain replay reproduces the logged actions.
@@ -160,6 +161,29 @@ python -m headtohead.run --tasks data/ehr_l4_long16/marathon data/ehr_l4_long/ma
 
 When they finish: `python -m headtohead.breakdown runs/ledger_v2` and `python -m headtohead.calls runs/ledger_v2` (searches per distance task, lookups after compactions).
 
+## Findability fix: `--proxy-findable`
+
+Added after the ledger options, for the mechanism in diagnosis 2. Server flag `--proxy-findable`, runner variant `findable`, off by default. It changes only text the agent reads: tool names, arguments, search behavior and grading are unchanged.
+
+- The descriptions of `search_output`, `read_output`, `list_outputs` and (with the ledger) `list_my_actions` name what stored outputs hold, with the words Codex filters on. For proxy v1, `search_output` becomes: "Search the stored full text of EHR tool results, such as a patient's chart (encounters and clinician notes, history, allergies, medications, labs, orders) or inbox messages. Long results are cut and stored under a handle such as OUT-7. Returns lines containing the query text (case-insensitive), with their line numbers and one line of context." For proxy v2 the same first two sentences replace "Search stored tool outputs." and the method-specific text is kept.
+- The note on a cut output says which lines are hidden and that the tools are on the EHR server, for example: `[Output stored as OUT-1: 1841 lines, about 27,793 tokens. Only lines 0 to 80 are shown; lines 81 to 1840 are hidden. To see them, call the EHR server's search_output (handle OUT-1 and a query) to find text such as a drug, allergy or diagnosis, or read_output (handle OUT-1, offset, limit) to read a range of lines.]` The ledger's gap check still reads it.
+
+Conditions: `codex-shipped+proxy+findable`, `codex-shipped+proxy+findable+ledger2`, `codex-shipped+proxy+findable+ledger-gap` (and any other proxy or ledger stack). `findable` alone is rejected, since it would change nothing.
+
+Offline check. `python -m headtohead.calls --lookups ~/ours-work/runs/*codex-shipped*` takes every `ALL_TOOLS` filter Codex ran in the Dec 1 production rollouts (26 run folders, read only), rebuilds the tool list as Codex saw it (name `mcp__ehr__TOOL`, description plus the "exec tool declaration" Codex appends) from each run's own server flags and task file, and applies each filter with and without the flag.
+
+| | Lookups returning `search_output` |
+|---|---|
+| In the rollouts | 41 of 48 |
+| Predicted, current descriptions | 41 of 48 (the predicted tool set equals the returned set in 48 of 48) |
+| Predicted, with `--proxy-findable` | 44 of 48 |
+
+The 3 lookups it fixes are exactly the narrow post-compaction lookups in the 11 of 16 run (rollout lines 346, 393 and 437: `/allerg|patient|encounter|medication|order|note/`, `/inbox|message|cancel/`, `/lab|medication|cancel_action|message|finish/`). With the flag, the lookup right before task 7 would have returned `search_output` and `read_output`, and there was no compaction between it and task 11, so the tool would have been in context for both missed distance tasks. The other 4 misses look for specific tools by name (`schedule_appointment`, `finish`, `get_labs`), so no description can or should match them. The 41 broad lookups (`/ehr/i`, `name.includes("ehr")`) return the same full list either way. Under proxy v2 the narrow `/lab/` lookup already matched, through the word "labeled".
+
+This is a prediction about lookups, not about behavior: whether Codex then searches is what a run would show. Cheapest test: `codex-shipped+proxy+findable` against a same-day `codex-shipped+proxy`, three 16-task marathons each, then `python -m headtohead.calls --lookups` and the per-task search counts on the new runs.
+
+Identity check: replaying every logged job on this machine (45 jobs across the h2h, labhint, ledger and search sets) through the code before and after this change, with the original flags, gives identical `tools/list`, results and state files in all of them (with a fixed `PYTHONHASHSEED`: proxy v2 with bm25 and synonyms gives slightly different results under different hash seeds, before and after this change alike). Tests: `tests/test_findable.py`.
+
 ## Risks and limits
 
 - The gap nudge edges toward a guardrail: it tells the agent something it skipped. It names what was not read, not what to do, and blocks nothing, but a gain from it says more about process checks than about context management. Keep it as its own condition.
@@ -171,6 +195,6 @@ When they finish: `python -m headtohead.breakdown runs/ledger_v2` and `python -m
 
 ## Next steps
 
-- A proxy-side fix for the same mechanism, as its own flag: a `search_output` description with the words agents filter on (patient, encounters, notes, allergies), or a note that names the exact call to make. It would keep the search tool findable after compaction without any ledger.
+- Run the findability fix (above) against a same-day proxy control.
 - Check whether Riya's Codex build also defers MCP tools (`ALL_TOOLS` lookups in her rollouts). If not, the 48 of 48 baseline is not comparable.
 - Arm each marathon task's inbox events at that task's first inbox read, not the session's, so later amendments arrive as intended.
