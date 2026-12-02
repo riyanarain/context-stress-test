@@ -59,6 +59,19 @@ LEDGER_TOOL_SPECS = [
       "offset": {"type": "integer", "description": "matching actions to skip (for paging)"}},
      []),
 ]
+# --proxy-findable: the same tool, described with the words keyword tool lookups use (chart, encounters, notes,
+# allergies, medications, labs, orders, messages); see FINDABLE_* in ehr/output_proxy.py.
+LEDGER_TOOL_SPECS_FINDABLE = [
+    (LEDGER_TOOL_SPECS[0][0],
+     "List the EHR write actions you have taken so far in this session, for every patient: medication holds and "
+     "orders, appointments, and messages, recorded automatically by the EHR server. For each: action ID, type, "
+     "patient, details, whether it is active or cancelled, the tool call number (and the task its patient belongs "
+     "to, when a session has several tasks), any reason you gave, and the evidence: the chart reads (encounters and "
+     "notes, allergies, medications, labs, inbox messages) you did on that patient before the action. Use it to "
+     "check what you already did instead of relying on memory. Optional filters: patient_id and active_only. Long "
+     "lists are paged with offset.",
+     *LEDGER_TOOL_SPECS[0][2:]),
+]
 LEDGER_TOOLS = {name for name, *_ in LEDGER_TOOL_SPECS}
 
 WRITE_TOOLS = {"hold_medication", "order_medication", "schedule_appointment", "send_message"}

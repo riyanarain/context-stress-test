@@ -11,7 +11,8 @@ Usage (normally launched by the agent from an MCP config):
     python -m ehr.mcp_server --task data/ehr/tasks/update-L2-000.json --state /path/state.json
 
 Optional server-side fixes (all off by default): --proxy-budget N stores long
-outputs under handles (ehr/output_proxy.py); --ledger adds list_my_actions, an
+outputs under handles (ehr/output_proxy.py), and --proxy-findable makes the
+proxy tools findable by keyword tool lookups; --ledger adds list_my_actions, an
 automatic action log with evidence links (ehr/ledger.py); --ledger-push,
 --ledger-finish and --ledger-gap append short server records to results the
 agent reads anyway (ledger v2, also in ehr/ledger.py; each implies --ledger).
@@ -25,16 +26,19 @@ import sys
 from pathlib import Path
 
 from ehr.env import EHREnv, tool_specs
-from ehr.ledger import LEDGER_TOOL_SPECS, LEDGER_TOOLS, ActionLedger
+from ehr.ledger import LEDGER_TOOL_SPECS, LEDGER_TOOL_SPECS_FINDABLE, LEDGER_TOOLS, ActionLedger
 from ehr.output_proxy import PROXY_TOOL_SPECS, PROXY_TOOLS, SEARCH_METHODS, OutputProxy
 
 PROTOCOL_DEFAULT = "2025-06-18"
 RESULT_BUDGET = 8000  # ledger v2 notes never push a result past this many characters (or the proxy budget)
 
 
-def tool_list(task: dict | None = None, proxy: bool | OutputProxy | None = False, ledger: bool = False) -> list[dict]:
+def tool_list(task: dict | None = None, proxy: bool | OutputProxy | None = False, ledger: bool = False,
+              findable: bool = False) -> list[dict]:
+    """findable (--proxy-findable): keyword-rich descriptions for the proxy tools and list_my_actions."""
     extra = proxy.tool_specs() if isinstance(proxy, OutputProxy) else (PROXY_TOOL_SPECS if proxy else [])
-    specs = list(tool_specs(task)) + list(extra) + (LEDGER_TOOL_SPECS if ledger else [])
+    ledger_specs = (LEDGER_TOOL_SPECS_FINDABLE if findable else LEDGER_TOOL_SPECS) if ledger else []
+    specs = list(tool_specs(task)) + list(extra) + ledger_specs
     return [
         {"name": n, "description": d,
          "inputSchema": {"type": "object", "properties": props, "required": req}}
@@ -113,7 +117,7 @@ def _append(out: str, note: str, budget: int) -> str:
 
 
 def handle(env: EHREnv, state_path: Path, msg: dict, proxy: OutputProxy | None = None,
-           ledger: ActionLedger | None = None) -> dict | None:
+           ledger: ActionLedger | None = None, findable: bool = False) -> dict | None:
     method = msg.get("method")
     mid = msg.get("id")
     if mid is None:  # notification, e.g. notifications/initialized
@@ -123,7 +127,7 @@ def handle(env: EHREnv, state_path: Path, msg: dict, proxy: OutputProxy | None =
         result = {"protocolVersion": proto, "capabilities": {"tools": {"listChanged": False}},
                   "serverInfo": {"name": "mock-ehr", "version": "1.0"}}
     elif method == "tools/list":
-        result = {"tools": tool_list(env.task, proxy, ledger is not None)}
+        result = {"tools": tool_list(env.task, proxy, ledger is not None, findable)}
     elif method == "tools/call":
         p = msg.get("params") or {}
         out = call_tool(env, proxy, p.get("name", ""), p.get("arguments") or {}, ledger)
@@ -151,10 +155,12 @@ def restore_state(env: EHREnv, state: dict) -> None:
 
 def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout, proxy_budget: int = 0,
           proxy_options: dict | None = None, ledger: bool = False, ledger_options: dict | None = None) -> None:
-    """proxy_options go to OutputProxy: v2, search, synonyms, toc (see ehr/output_proxy.py).
+    """proxy_options go to OutputProxy: v2, search, synonyms, toc, findable (see ehr/output_proxy.py; findable also
+    rewrites list_my_actions' description, and does so even without the proxy).
     ledger_options go to ActionLedger: push, finish, gap (any of them turns the ledger on)."""
     task = json.loads(Path(task_path).read_text())
     env = EHREnv(task)
+    findable = bool((proxy_options or {}).get("findable"))
     proxy = OutputProxy(proxy_budget, **(proxy_options or {})) if proxy_budget > 0 else None
     lopts = {k: bool(v) for k, v in (ledger_options or {}).items()}
     ledger = ledger or any(lopts.values())
@@ -180,7 +186,7 @@ def serve(task_path: str, state_path: str, inp=sys.stdin, out=sys.stdout, proxy_
         except json.JSONDecodeError:
             continue
         msgs = msg if isinstance(msg, list) else [msg]
-        replies = [r for r in (handle(env, sp, m, proxy, book) for m in msgs) if r is not None]
+        replies = [r for r in (handle(env, sp, m, proxy, book, findable) for m in msgs) if r is not None]
         for r in replies:
             out.write(json.dumps(r) + "\n")
         out.flush()
@@ -199,6 +205,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="how search_output matches (default literal, the original behavior)")
     ap.add_argument("--proxy-synonyms", action="store_true", help="expand queries with a small medical synonym table")
     ap.add_argument("--proxy-toc", action="store_true", help="add a table of contents to the note on stored outputs")
+    ap.add_argument("--proxy-findable", action="store_true",
+                    help="describe search_output, read_output, list_outputs (and list_my_actions) with the words agents "
+                         "filter tool lists on (patient, chart, encounters, notes, allergies, medications, labs, "
+                         "orders), and name the hidden lines and the EHR tools in the note on cut outputs")
     ap.add_argument("--ledger", action="store_true",
                     help="add list_my_actions: an automatic log of write actions with evidence links (ehr/ledger.py)")
     ap.add_argument("--ledger-push", action="store_true",
@@ -216,7 +226,7 @@ def main() -> None:
     args = build_parser().parse_args()
     serve(args.task, args.state, proxy_budget=args.proxy_budget,
           proxy_options={"v2": args.proxy_v2, "search": args.proxy_search, "synonyms": args.proxy_synonyms,
-                         "toc": args.proxy_toc},
+                         "toc": args.proxy_toc, "findable": args.proxy_findable},
           ledger=args.ledger,
           ledger_options={"push": args.ledger_push, "finish": args.ledger_finish, "gap": args.ledger_gap})
 
