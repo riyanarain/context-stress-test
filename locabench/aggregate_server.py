@@ -111,8 +111,14 @@ def main() -> None:
     children, tools, owner = {}, [], {}
     for name, cfg in json.loads(Path(args.children).read_text())["mcpServers"].items():
         ch = Child(name, cfg, log)
+        try:
+            child_tools = ch.start()
+        except Exception as e:  # noqa: BLE001  one broken server shouldn't stop the task from starting
+            print(f"aggregate: skipping MCP server {name}: {e!r}", file=log, flush=True)
+            ch.p.kill()
+            continue
         children[name] = ch
-        for t in ch.start():
+        for t in child_tools:
             full = f"{name}_{t['name']}"
             owner[full] = (ch, t["name"])
             tools.append({**t, "name": full})

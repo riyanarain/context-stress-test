@@ -97,6 +97,8 @@ def run_job(args, scale, state, cfg, cond, out: Path) -> dict:
                 c["command"] = sys.executable
             elif c.get("command") in ISOLATED_TOOLS:
                 c["command"] = ISOLATED_TOOLS[c["command"]]
+            elif c.get("command") == "uvx":  # uvx pulls the newest MCP SDK, which LOCA's servers (cli-mcp-server) don't support
+                c["args"] = ["--with", "mcp<2", *c.get("args", [])]
         user_prompt, _ = env.reset()  # what LOCA's tool wrapper calls the user prompt
     except Exception as e:  # noqa: BLE001
         return {**row, "status": "setup_error", "error": repr(e)[:500], "accuracy": 0.0, "seconds": round(time.time() - t0, 1)}
@@ -105,7 +107,9 @@ def run_job(args, scale, state, cfg, cond, out: Path) -> dict:
     flags = [f for v in (variant.split("+") if variant else []) for f in SERVER_FLAGS.get(v, [])]
     mcp = {"loca": {"command": sys.executable,
                     "args": [str(AGG), "--children", str(jdir / "children.json"), "--state", str(jdir / "proxy_state.json"), *flags],
-                    "env": {"PYTHONPATH": str(REPO)}}}
+                    "env": {"PYTHONPATH": str(REPO)},
+                    # LOCA child servers can take over a minute to start at 128K; Codex waits 30 s by default.
+                    "startup_timeout_sec": 600, "tool_timeout_sec": 600}}
     (jdir / "mcp_servers.json").write_text(json.dumps(mcp, indent=1))
     task_id = f"loca-{cfg['name']}-{scale}-s{state}-{cond.replace('+', '-')}"
     cmd = [args.ours_bin, "run", "--harness", harness, "--model", args.model, "--context-window", str(args.window),
