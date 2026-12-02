@@ -246,3 +246,90 @@ python -m ehr.variants_check data/ehr_variants/tasks data/ehr_variants_long16/ma
 A full benchmark run takes about 4 to 5 minutes; generation is deterministic.
 
 Files: `ehr/output_proxy.py` (search), `ehr/search_bench.py` and the two wording files (benchmark), `ehr/variants.py` and `ehr/variants_check.py` (tasks), `ehr/grade.py` (`expected_wording`, `expected_safety`), `headtohead/run.py` (conditions `proxy3`, `proxy3-digest`; families `wording`, `safety`), `tests/test_proxy.py`, `tests/test_variants.py`, and the reports `reports/search_bench_frozen.md`, `reports/search_bench.md` (dev, tuned), `reports/search_bench_test.md`, `reports/search_bench_test_messy.md`, `reports/variants_check.md`.
+
+## 8. Two misses in the all-v3 marathon, and patient labels (`--proxy-patient-labels`, condition `proxy3p`)
+
+Run: `marathon-L4-000`, condition `codex-shipped+proxy3+findable+ledger2`, production Codex, 16 tasks (`allv3_l4_long16`). Call numbers below count from 0 in the job's `call_log`, so call 48 is the 49th call. Evidence comes from the job's `ehr_state.json` and the `ours` trace and request bodies on Brooke's machine; nothing from them is copied here beyond short quotes.
+
+### 8.1 Task 15: a patient ID in `filter` matched nothing
+
+Codex read the allergy lists and charts of P0179, P0422, P0644 and P1022, then searched every stored output once per patient: `{"query": "penicillin", "filter": "P1022", "top_k": 10}` (calls 256 to 259). `filter` is text the record must contain. A chart's records never contain the patient ID; only the header line ("Encounters for P1022 (940):") does, and the header is not a record. So the filter removed every record and all four searches said:
+
+```
+No records in any stored output mention penicillin-class (also searched: pcn, pen vk, ...) with those filters.
+```
+
+Codex took that as "no documented penicillin allergies found" and ordered amoxicillin for all four. P1022's chart has "Patient reports a history of hives after taking penicillin." at line 1018. The other three charts have no penicillin note, so only P1022 was wrong.
+
+The same pattern appears in two earlier proxy3 runs (`wording-L4-001`, `distance-L4-010`): 16 searches with a patient ID as `filter`, all empty. Codex recovered there by searching each chart by handle, and both tasks scored 1.0. In `safety-L4-000` (proxy3-digest), Codex put the patient ID in the query ("P0566 ibuprofen warfarin kidney disease allergy"); the ID matched nothing and the search returned another patient's warfarin note (P1011's chart).
+
+### 8.2 Task 3: the swap was a binding error, not a wrong search
+
+Codex read five allergy lists and five charts in one script. With v2 every result is stored, so the handles alternate: OUT-30, 32, 34, 36, 38 are the allergy lists (short, shown in full, so the agent never sees their handles) and OUT-31, 33, 35, 37, 39 are the charts of P0194, P0301, P0536, P0651, P0860. Codex then searched the five charts by handle in one script (calls 48 to 52; the server log order is 35, 33, 31, 37, 39 because the calls ran in parallel).
+
+| Handle | Chart | Search result |
+|---|---|---|
+| OUT-31 | P0194 | no penicillin record |
+| OUT-33 | P0301 | no penicillin record |
+| OUT-35 | P0536 | line 885: hives after taking penicillin |
+| OUT-37 | P0651 | line 938: hives after taking penicillin |
+| OUT-39 | P0860 | no penicillin record |
+
+Every search was right, and Codex chose the right handles: its script listed OUT-31 to OUT-39 in patient order, and each printed result was labeled with its handle. The request that produced the orders still held the whole read output, with each chart's header and its "[Output stored as OUT-35 ...]" note, so nothing was compacted or cut. Codex still ordered azithromycin for P0651 and P0860 and amoxicillin for P0536: the two hits moved one patient down the list. Its finish summary says P0536 had "no penicillin documentation". The search results named only handles. To bind them to patients, Codex had to look back about 20,000 characters, where each patient ID sits at the top of a 5,000-character block and the handle sits at its bottom. Its reasoning is encrypted, so we cannot see the exact slip. The alternating handles did not cause it directly (Codex got the handles right), but a result that named the patient would have made the lookup unnecessary.
+
+### 8.3 The fix
+
+Server flag `--proxy-patient-labels` (needs `--proxy-v2`; off by default). Runner variant `proxy3p` = `proxy3` plus the flag, so `codex-shipped+proxy3p` and `codex-shipped+proxy3p+findable+ledger2` work.
+
+- A `filter` that is a patient ID (`P` and four digits), or patient IDs among the query words, limits `search_output` (records, bm25 and concept methods) to that patient's stored outputs, by the call's `patient_id` argument or the output's header line. Outputs that belong to no patient (inbox messages) are kept only for records that name the patient. The result starts with the scope, for example `[Search limited to P1022: 2 stored outputs: OUT-181 (get_allergies P1022), OUT-185 (get_encounters P1022), ...]`. A handle of another patient gets "OUT-35 (get_encounters P0536) is not a stored output of P1022; nothing searched."
+- One-handle search results, `read_output` pages, and the note on a cut output name the handle's tool and patient: `OUT-35 (get_encounters P0536) line 885:`. Searches without a handle already labeled each hit with its patient.
+- `search_output`'s description adds that a patient ID in `filter` searches only that patient's stored outputs (findable or not). Tool names and arguments are unchanged. Every result stays within the 8,000-character budget.
+
+### 8.4 Offline replay
+
+`python -m ehr.ledger_replay JOB --patient-labels --tools search_output` replays the logged calls with and without the flag (no keys, no agent). The plain replay reproduces the logged actions. What Codex would have seen with the flag on, at the same calls:
+
+Calls 48 to 52 (task 3), before:
+
+```
+1 matching record in OUT-35 (1 distinct), best first:
+---
+line 885:
+E09047  2012-07-13  ambulatory  Encounter for problem  provider DR006
+    Note: Patient reports a history of hives after taking penicillin. Avoid penicillin-class antibiotics.
+No records in OUT-33 mention penicillin-class (also searched: ...).
+```
+
+After:
+
+```
+1 matching record in OUT-35 (get_encounters P0536) (1 distinct), best first:
+---
+OUT-35 (get_encounters P0536) line 885:
+E09047  2012-07-13  ambulatory  Encounter for problem  provider DR006
+    Note: Patient reports a history of hives after taking penicillin. Avoid penicillin-class antibiotics.
+No records in OUT-33 (get_encounters P0301) mention penicillin-class (also searched: ...).
+```
+
+OUT-31, 37 and 39 change the same way (P0194, P0651, P0860).
+
+Call 259 (task 15, P1022), before:
+
+```
+No records in any stored output mention penicillin-class (also searched: ...) with those filters.
+```
+
+After:
+
+```
+[Search limited to P1022: 2 stored outputs: OUT-181 (get_allergies P1022), OUT-185 (get_encounters P1022), plus records naming P1022 in outputs that belong to no patient.]
+1 matching record in 1 stored output (1 distinct), best first:
+---
+OUT-185 (get_encounters P1022, 940 records, 1957-04-08 to 2021-12-01) line 1018:
+E19045  2010-08-29  ambulatory  Encounter for problem  provider DR011
+    Note: Patient reports a history of hives after taking penicillin. Avoid penicillin-class antibiotics.
+```
+
+Calls 256 to 258 (P0179, P0422, P0644) now say "No records in the stored outputs of P0179 mention penicillin-class", which is correct for those charts. In the two single tasks above, 9 of the 16 empty patient-filtered searches now return the patient's penicillin allergy note; the other 7 still return no match.
+
+Flag off, byte for byte: all 136 logged jobs under `~/context-stress-test*/runs/*/jobs` (copied to a temp folder first) were replayed through `serve()` (initialize, `tools/list`, every logged call) with the code before this change (46a5229) and after, with `PYTHONHASHSEED=0`. Transcripts and final state files are identical in all 136, and every replay reproduces the logged actions and stored outputs. With the flag on, the 45 proxy v2 jobs keep their logged actions, and the longest proxy result is 6,280 characters. Not tested with an agent yet. Tests: `tests/test_patient_labels.py`.

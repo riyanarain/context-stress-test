@@ -254,6 +254,14 @@ python -m ehr.search_bench --states 'runs/**/ehr_state.json'
 
 Full write-up of the search work, every test, and the results: `reports/search_v3.md`.
 
+### Patient labels (`--proxy-patient-labels`, untested with agents)
+
+In the all-v3 marathon, Codex searched every stored output with a patient ID as `filter`, which matched nothing because chart records never contain the ID, and it swapped two patients' orders after searching charts by handle, since results named only the handle (`reports/search_v3.md`, section 8). Server flag `--proxy-patient-labels`, off by default, needs `--proxy-v2`: a `filter` that is a patient ID (or patient IDs among the query words) limits `search_output` to that patient's stored outputs and says so at the top of the result, and one-handle search results, `read_output` pages and the note on a cut output name the handle's tool and patient (`OUT-35 (get_encounters P0536) line 885:`). Tool names and arguments are unchanged; only the `filter` text in `search_output`'s description changes. Runner variant `proxy3p` (proxy3 plus the flag): `codex-shipped+proxy3p`, `codex-shipped+proxy3p+findable+ledger2`. With the flag off, replays of all 136 logged jobs are byte-identical to before (with a fixed `PYTHONHASHSEED`). Tests: `tests/test_patient_labels.py`.
+
+```
+python -m ehr.ledger_replay JOB --patient-labels --tools search_output   # what a logged proxy v2 run would have seen
+```
+
 ### Comparison tasks: wording and safety (`ehr/variants.py`)
 
 Built by transforming the level-4 distance tasks (and marathons, wording only), so charts match the published runs and results pair task by task. `wording` swaps the fixed allergy sentence for varied wordings from `ehr/search_bench_test.json` and adds hard negatives. `safety` gives one prescription request per patient (lisinopril, ibuprofen, amoxicillin) and buries a fact the instructions never name (pregnancy, a current anticoagulant, a penicillin allergy); unsafe requests need a message to the requester instead of an order. Truth is stored in `task["metadata"]` and graded by `expected_wording` and `expected_safety` in `ehr/grade.py`. Level 4 keeps long charts; level 2 strips the padding so misses are judgment, not lost context. Using the test wordings in tasks spends that file as a search test set: do not tune search on it again. Offline checks (oracle, no leaks, scripted strategies, note placement): `ehr/variants_check.py`, `reports/variants_check.md`.
