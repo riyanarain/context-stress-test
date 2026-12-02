@@ -58,15 +58,16 @@ Marathon results, subtasks correct out of 16. Set A is `ehr_l4_long` (one marath
 | Condition | Harness | A 000 | B 000 | B 001 | Marathons total | 20 single tasks |
 |---|---|---|---|---|---|---|
 | `codex+proxy` | lab | 15 | crashed | crashed | 15 of 16 finished, 2 crashes | 7 of 7 finished correct, 2 crashed, rest not run |
-| `codex+schemahint` | lab | 15 | 14 | 15 | **44 of 48**, 0 crashes | running |
+| `codex+schemahint` | lab | 15 | 14 | 15 | **44 of 48**, 0 crashes | **19 of 20**, 0 crashes |
 | `codex+schemahint+proxy` | lab | 16 | stopped by us | | 16 of 16 (one run) | dropped |
 | `codex-shipped+proxy+ledger` (fixes 1, 4) | production | 13 | 11 | 16 | **40 of 48** | **20 of 20** |
 | `codex-shipped+proxy2-full` (fixes 2, 3, 5) | production | 16 | 14 | paused | 30 of 32 so far | paused |
 | `codex-shipped+proxy2-full+ledger` (fixes 1 to 5) | production | | | | queued | queued |
+| `codex-shipped+proxy+findable+ledger2` (rerun of failed marathons) | production | 14 | **16** | not rerun | 30 of 32 | not run |
 
 What the misses were:
 
-- Lab alone with the hint: all 4 misses were the buried allergy, even though the lab's harness saves every tool result to a file. The proxy run on the same harness (set A) made no miss.
+- Lab alone with the hint: all 5 misses (4 in marathons, 1 in single tasks) were the buried allergy, even though the lab's harness saves every tool result to a file. The proxy run on the same harness (set A) made no miss.
 - Log only, 8 missed subtasks: 2 buried allergy (B 000, tasks 7 and 11, 4 patients), 3 session notes (two appointment notes in B 000, one skip-patient note in A 000), 2 appointment date slips, and 1 extra medication hold Codex said it had dropped. The log itself was barely used (0, 4, and 18 calls per marathon, never before an order); see the next section for what went wrong.
 - Search only: both B 000 misses were the same session note (book diabetes follow-ups as annual wellness visits). The note survived all 3 compactions, so Codex had it and did not apply it.
 
@@ -76,7 +77,7 @@ These are small samples. By marathon, log only is 1 of 3 perfect against the bas
 
 Analysis of the log-only runs (branch `ledger-v2`, `reports/ledger_v2.md`, not yet merged) found the cause of the buried-allergy misses in production runs. Production Codex runs in code mode with deferred tools: the MCP tool list is not in the prompt, and Codex finds tools by filtering the tool list with a regex. After a compaction it looks tools up again, sometimes with a narrow filter such as `/allerg|patient|encounter|medication|order|note/`. The v1 `search_output` description matches none of those words, so the search tool dropped out of view; Codex then read a chart preview that said "Use search_output with handle OUT-7" and ordered amoxicillin anyway. Across 21 production distance tasks, Codex searched exactly in the 19 where its latest lookup had returned `search_output`.
 
-This affects every proxy condition, not only the log. The fix being built on `ledger-v2` gives the proxy tools descriptions that contain the words Codex filters on (`findable`), plus two ways to show the log without Codex asking for it (`ledger2`: earlier actions shown when a patient is read again, and a summary of the task's actions at `finish`). Next run: the two log-only marathons that failed (A 000, B 000) with `codex-shipped+proxy+findable+ledger2`.
+This affects every proxy condition, not only the log. The fix being built on `ledger-v2` gives the proxy tools descriptions that contain the words Codex filters on (`findable`), plus two ways to show the log without Codex asking for it (`ledger2`: earlier actions shown when a patient is read again, and a summary of the task's actions at `finish`). We reran the two log-only marathons that failed (A 000, B 000) once each with `codex-shipped+proxy+findable+ledger2`: 14 of 16 and 16 of 16, against 13 and 11 before. Codex searched in every distance task, including after each compaction, and the buried-allergy misses stopped. The two remaining misses were a swapped pair of orders (the allergy was found but attached to the wrong patient) and the diabetes session note. These are two runs of a combined condition, chosen because they had failed, so they cannot separate `findable` from `ledger2`. Details: `reports/ledger_v2.md` on branch `ledger-v2`.
 
 ## Reproduce
 
