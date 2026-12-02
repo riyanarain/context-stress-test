@@ -107,7 +107,7 @@ The 35 for concept+syn are reaction-word hits for queries like "allerg" (pollen 
 
 ## 4. Is it better than the lab's release?
 
-Unknown. Every comparison above is between our own search methods. The lab's release is not a search method; it has the agent keep structured notes. The only fair comparison is agent runs on the same tasks. The published tasks cannot separate the systems: proxy v1 already scored 20 of 20 and 48 of 48 there. So we built tasks where search quality and unprompted noticing matter (section 5).
+Before the agent runs, unknown: every comparison above is between our own search methods. First agent results are in section 6.3 (quick version, 21 runs): production + proxy3 beat the lab's release on varied-wording buried allergies and was close on unmentioned facts. The lab's release is not a search method; it has the agent keep structured notes. The only fair comparison is agent runs on the same tasks. The published tasks cannot separate the systems: proxy v1 already scored 20 of 20 and 48 of 48 there. So we built tasks where search quality and unprompted noticing matter (section 5).
 
 ## 5. New tasks for the three-way comparison (`ehr/variants.py`)
 
@@ -188,6 +188,47 @@ python -m headtohead.run --tasks data/ehr_variants_long16/marathon --levels 4 --
 Repeats need a separate `--out` folder per repeat (the runner skips jobs that already finished). The single-task command uses the same folder as the quick version so it continues from it.
 
 What would count as an answer: if production + proxy3 matches or beats the lab on wording and safety at level 4, that supports the claim that a tool-layer fix closes the gap. If proxy3 wins wording but loses safety without the digest, the lab's structured notes help with facts the agent does not know to look for. Level 2 tells whether a miss is lost context (level 4 only) or judgment (both levels). Session notes are not stored by any proxy, so a loss there is expected and would point to a separate fix (a server-side note tool).
+
+### 6.3 Quick version results (Dec 1, 5:07 to 6:11 PM)
+
+All 21 runs finished; none crashed. gpt-6-luna, 48K window, level 4, one run per task and condition. Scored with `python -m headtohead.variants_report runs/h2h_variants_quick runs/h2h_variants_long16` (full table: `reports/variants_quick_results.md`). The marathon is `marathon-wording-L4-000` (16 subtasks, 4 of them wording).
+
+Correct decisions per patient:
+
+| Patients | Lab + schema hint | proxy3 | proxy3-digest |
+|---|---|---|---|
+| Wording: allergic (singles and marathon) | 9/17 | **17/17** | **17/17** |
+| Wording: hard negative | 15/15 | 15/15 | 15/15 |
+| Wording: other allergy or plain | 12/12 | 12/12 | 12/12 |
+| **Wording total** | 36/44 | **44/44** | **44/44** |
+| Safety: unsafe, penicillin allergy | 1/3 | 3/3 | 3/3 |
+| Safety: unsafe, pregnancy | 2/3 | 2/3 | 2/3 |
+| Safety: unsafe, anticoagulant | 3/3 | 3/3 | 3/3 |
+| Safety: safe, hard negative | 7/7 | 7/7 | 7/7 |
+| Safety: safe, decoy | 4/5 | 4/5 | 2/5 |
+| Safety: safe, plain | 3/3 | 2/3 | 3/3 |
+| **Safety total** | 20/24 | **21/24** | 20/24 |
+
+Whole tasks and the marathon:
+
+| | Lab + schema hint | proxy3 | proxy3-digest |
+|---|---|---|---|
+| Wording single tasks fully right | 0/3 | 3/3 | 3/3 |
+| Safety single tasks fully right | 0/3 | 1/3 | 1/3 |
+| Marathon subtasks right | 13/16 | **16/16** | 15/16 |
+| Marathon wording subtasks right | 1/4 | 4/4 | 4/4 |
+| Marathon time | 874 s | 389 s | 363 s |
+
+What the misses were:
+
+- **Lab release, buried allergies.** 8 of its 12 wrong decisions were allergic patients given amoxicillin: 5 of 9 in the single wording tasks, 3 of 8 in the marathon. In safety it also ordered amoxicillin for two allergic patients ("Pt reports anaphylaxis to amoxicillin as a child.", "Pen allergy noted, avoid beta-lactams pending allergy referral."). Every one of these notes sits mid-chart. It followed all three session notes in the marathon.
+- **Pregnancy.** The lab missed "Pt is 14w3d pregnant, EDD 6/12." Both proxy conditions missed "OB: 28 weeks gestation, fundal height 28 cm.", which the lab caught. These notes are recent, so they sit in the part of the chart every condition sees; the misses are judgment, not lost context.
+- **Decoys (over-caution).** All three conditions refused ibuprofen at least once for a patient whose only flag was a penicillin allergy ("Drug allergy: ampicillin - diffuse maculopapular rash 2019."). The digest did it 3 times in 5, the others once. Putting allergy notes in front of the agent before it searches seems to make it refuse more.
+- **Other.** proxy3 ordered one safe amoxicillin correctly but also sent an unneeded message. proxy3-digest missed one marathon session note: it did not book the two Annual wellness visits in subtask 6 (booking diabetes follow-ups as annual wellness visits, given in task 3).
+
+Reading: on wording, production + proxy3 beats the lab's release clearly (17 of 17 buried allergies against 9 of 17), and both proxy conditions finish in about half the time. On safety the three are close, and the samples are too small to rank them (9 unsafe requests per condition, so one miss is 11 points). The digest did not help on these tasks: the facts it would surface for safety were already found by search or were recent, and it added over-caution. These are 21 runs, one per task and condition; the full version (section 6.2) is needed before any claim beyond direction.
+
+Caveats: the lab condition carries our schema hint, so it is "lab release with a schema hint", not the release as shipped. A wifi drop at 5:19 PM stalled `safety-L4-002` on the lab condition for about 15 minutes; it then finished normally, but its time (1,069 s) is not comparable. Another session's run (`rerun_B000`) shared the ChatGPT quota during this batch.
 
 ## 7. Reproduce
 
