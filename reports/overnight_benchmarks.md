@@ -112,3 +112,71 @@ every renamed field and found no accidental or missed renames.
 - **Not addressed tonight:** outside baselines (blocked), decoy fairness (rescore safety with and without
   P0736, no runs needed), why notes fail (trace analysis of the long-horizon misses), cost (check that
   results rows carry token usage), and the second model (Riya's gpt-5.6-terra results are on GitHub `main`).
+
+## Results (written Dec 2, 7am)
+
+Every EHR step finished and every job completed. Four level-4 variant jobs failed on the first try (01:36) and passed on
+the step's retry. The watchdog never restarted a lane or saw a rate limit. LOCA did not run overnight; see the end.
+
+### Wording and safety tasks (20 + 20 tasks, one run each)
+
+"Fully right" is exact match on every patient in the task. F1 is per patient, averaged over tasks.
+
+| Condition | Level 4 fully right | Wording | Safety | L4 F1 | Level 2 fully right | L2 F1 | Input tokens / task (L4) |
+|---|---|---|---|---|---|---|---|
+| production | 6/40 | 5/20 | 1/20 | 0.82 | 22/40 (14 + 8) | 0.92 | 195K |
+| proxy | 3/40 | 2/20 | 1/20 | 0.77 | | | 176K |
+| proxy + search | **24/40** | 18/20 | 6/20 | 0.93 | 21/40 (17 + 4) | 0.91 | 170K |
+| all changes | **26/40** | 18/20 | 8/20 | 0.93 | | | 181K |
+| lab | 5/40 | 4/20 | 1/20 | 0.78 | | | 341K |
+| lab + hint | 7/40 | 6/20 | 1/20 | 0.80 | | | 314K |
+
+- At level 4, concept search is the difference: proxy + search and all changes get 4x production's fully-right tasks,
+  with fewer tokens. Wording goes from 5/20 to 18/20.
+- Proxy v1 (storage, literal search) is no better than production. The gain comes from concept search, not from
+  storing outputs. This is the check we planned: the variant tasks do lean on our concept table, so a reviewer can
+  say we built tasks our search is good at. The wording tasks are where this matters most.
+- At level 2 production and proxy + search are even (22 vs 21), so the gain shows up only when the data is large.
+  But on level-2 safety, proxy + search is worse (4/20 vs 8/20). Worth a trace look before claiming "no cost."
+- The lab release does no better than production and uses about twice the tokens. The schema hint doesn't change it.
+
+### Long marathons (subtasks exact)
+
+| Condition | Horizon-32 run 1 | run 2 | run 3 | Horizon-32 total | Horizon-48 (1 run) |
+|---|---|---|---|---|---|
+| production | 28 | 31 | 32 | 91/96 | 44/48 |
+| proxy + search | 32 | 30 | 30 | 92/96 | 44/48 |
+| all changes | 31 | 29 | 32 | 92/96 | 46/48 |
+| proxy | 32 | | | 32/32 | 41/48 |
+| lab | 32 | | | 32/32 | 40/48 |
+| lab + hint | 28 | | | 28/32 | 40/48 |
+
+Same-day production on the 16-task marathons: 45/48 (14, 15, 16), against 47/48 for proxy + search yesterday.
+
+Wall clock per Horizon-32 run: 13-16 min for production and the proxy conditions, 47 min for lab, 29 for lab + hint.
+Input tokens per Horizon-32 run: 4.2-4.9M for production and proxy conditions, 7.0-7.7M for lab.
+
+- **Session length alone doesn't break production.** At 32 tasks the three main conditions tie over three runs. At 48
+  the spread (40-46) is one run each and within noise.
+- **The misses are mostly the long-range note.** The task-3 note (book diabetes follow-ups as annual wellness visits)
+  governs 11 of 32 and 17 of 48 subtasks; with the reroute and skip notes, 15 of 32 and 21 of 48 subtasks depend on a
+  note. Yet 15 of the 17 Horizon-32 misses, across all conditions, are on note tasks, mostly late ones (28 and 30
+  miss in 7 of 12 runs). On Horizon-48, every one of proxy v1's 7 misses is an appointment-note task from 28 to 46.
+  This is the failure to trace next: is the note gone from context, or seen and not applied?
+
+### LOCA-bench: not done
+
+58 of the 66 runs attempted overnight crashed before the agent started. uvx installed LOCA's terminal server
+(cli-mcp-server) with MCP SDK 2, it crashed on import, and the aggregate server never answered Codex's 30 s handshake.
+Fixed in 4c5d84a (pin `mcp<2` for uvx servers, 600 s startup timeout, skip a child server that fails to start) and the
+lane restarted at 06:44. As of 07:00, 3 of 15 task types are done at 128K for each of the four conditions:
+
+| Task (128K) | production | proxy | proxy + search | lab |
+|---|---|---|---|---|
+| CanvasArrangeExam | 0 | 0 | 0 | 0 |
+| CanvasListTest | 0 | 0 | 0 | 0 |
+| CourseAssistant | 1 | 0 | 1 | 1 |
+
+The Canvas zeros are coverage failures: each condition found only part of the rows (CanvasArrangeExam: 74 courses in
+the answer; production's run failed on a date format, proxy listed 21, proxy + search 15, lab 0). Expected finish for
+the rest of 128K, then 8K, then lab + hint: 3-6pm Dec 2, with the laptop awake.
