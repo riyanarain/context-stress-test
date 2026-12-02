@@ -2,6 +2,8 @@
 
 CS 224V, Riya Narain and Brooke Ballhaus. Mentor: Vidhya Kannan. Presentation Dec 4.
 
+Results through Dec 1, including proxy v3 and the action-log work, are in [reports/results_overall.md](reports/results_overall.md).
+
 ## Question
 
 Where does production Codex break on long healthcare workflows, how much of that is lost context, and can a context-management fix close the gap?
