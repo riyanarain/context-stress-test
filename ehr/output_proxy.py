@@ -20,6 +20,15 @@ behavior stays reproducible:
   a small medical synonym table, and toc adds a model-free table of contents
   to the note on long outputs.
 
+findable=True (server flag --proxy-findable) changes only text the agent reads,
+never search behavior: the proxy tools' descriptions name what they hold (a
+patient's chart: encounters and clinician notes, history, allergies,
+medications, labs, orders, inbox messages), so an agent that finds tools by
+filtering a tool list on such words still finds them, and the note on a cut
+output says which lines are hidden and that search_output and read_output are
+tools on the EHR server. Production Codex in code mode looks MCP tools up that
+way and lost search_output after a compaction (reports/ledger_v2.md).
+
 Every result the proxy returns fits in the budget, so the harness never
 truncates proxy output.
 """
@@ -266,7 +275,7 @@ def table_of_contents(text: str, max_chars: int = 900) -> str:
 class OutputProxy:
     def __init__(self, budget_chars: int = 8000, store: dict | None = None, v2: bool = False,
                  search: str = "literal", synonyms: bool = False, toc: bool = False, top_k: int = 8,
-                 top_k_all: int = 24, digest: bool = False):
+                 top_k_all: int = 24, digest: bool = False, findable: bool = False):
         if search not in SEARCH_METHODS:
             raise ValueError(f"unknown search method {search!r}; known: {SEARCH_METHODS}")
         self.budget = budget_chars
@@ -277,6 +286,7 @@ class OutputProxy:
         self.synonyms = synonyms
         self.toc = toc
         self.digest = digest  # v3: list rare notes about drugs, conditions, or reactions in the storage note
+        self.findable = findable  # descriptions and cut-output note that keyword tool lookups find
         self.top_k = top_k  # bm25 results for one handle
         self.top_k_all = top_k_all  # bm25 results when searching every stored output
         self._records: dict[str, tuple] = {}  # handle -> split_records cache
@@ -284,7 +294,7 @@ class OutputProxy:
 
     # ------------------------------------------------------------ tool specs
     def tool_specs(self) -> list[tuple]:
-        return proxy_tool_specs(self.v2, self.method, self.synonyms)
+        return proxy_tool_specs(self.v2, self.method, self.synonyms, self.findable)
 
     # ------------------------------------------------------------ storing
     def _fit(self, lines: list[str], start: int = 0, budget: int | None = None) -> tuple[list[str], int]:
@@ -354,7 +364,23 @@ class OutputProxy:
         fit, _ = self._fit(lines)
         end = max(1, int(len(fit) * 0.6))  # leave room for the note
         shown = fit[:end]
-        if self.v2:
+        if self.findable:
+            how = (f"search_output (with handle {handle}, or without a handle to search every stored output)"
+                   if self.v2 else f"search_output (handle {handle} and a query)")
+            note = (f"\n[Output stored as {handle}: {len(lines)} lines, about {len(body) // 4:,} tokens. Only lines 0 to "
+                    f"{end - 1} are shown; lines {end} to {len(lines) - 1} are hidden. To see them, "
+                    f"call the EHR server's {how} to find text such as a drug, allergy or diagnosis, or read_output "
+                    f"(handle {handle}, offset, limit) to read a range of lines.")
+            if self.v2 and self.toc:
+                contents = table_of_contents(body)
+                if contents:
+                    note += "\n" + contents
+            if self.v2 and self.digest:
+                notable = notable_records(body)
+                if notable:
+                    note += "\n" + notable
+            note += "]"
+        elif self.v2:
             note = (f"\n[Output stored as {handle}: {len(lines)} lines, about {len(body) // 4:,} tokens. Only lines 0 to "
                     f"{end - 1} are shown. Use search_output (with handle {handle}, or without a handle to search every "
                     f"stored output) to find specific text, or read_output to read a range of lines.")
@@ -927,9 +953,14 @@ def _handle_key(h: str) -> tuple:
     return (0, int(m.group(1))) if m else (1, h)
 
 
-def proxy_tool_specs(v2: bool = False, method: str = "literal", synonyms: bool = False) -> list[tuple]:
-    """Tool specs (name, description, properties, required) for the proxy tools."""
+def proxy_tool_specs(v2: bool = False, method: str = "literal", synonyms: bool = False,
+                     findable: bool = False) -> list[tuple]:
+    """Tool specs (name, description, properties, required) for the proxy tools.
+    findable: descriptions that name what the stored outputs hold (FINDABLE_*); names and arguments unchanged."""
     if not v2 and method == "literal" and not synonyms:
+        if findable:
+            return [(PROXY_TOOL_SPECS[0][0], FINDABLE_SEARCH_V1, *PROXY_TOOL_SPECS[0][2:]),
+                    (PROXY_TOOL_SPECS[1][0], FINDABLE_READ, *PROXY_TOOL_SPECS[1][2:])]
         return PROXY_TOOL_SPECS
     how = {
         "literal": "lines containing the query text (case-insensitive), with their line numbers and one line of context",
@@ -965,15 +996,31 @@ def proxy_tool_specs(v2: bool = False, method: str = "literal", synonyms: bool =
                       "sort": {"type": "string", "enum": ["newest", "oldest"]}})
     if method in ("bm25", "concept"):
         props["top_k"] = {"type": "integer"}
+    lead = f"{FINDABLE_WHAT} " if findable else "Search stored tool outputs. "
     specs = [
-        ("search_output", f"Search stored tool outputs. {scope}Returns {how}. {syn}".strip(),
+        ("search_output", f"{lead}{scope}Returns {how}. {syn}".strip(),
          props, ["query"] if v2 else ["handle", "query"]),
-        PROXY_TOOL_SPECS[1],
+        (PROXY_TOOL_SPECS[1][0], FINDABLE_READ, *PROXY_TOOL_SPECS[1][2:]) if findable else PROXY_TOOL_SPECS[1],
     ]
     if v2:
-        specs.append(("list_outputs", "List every stored tool output with its handle and a short label "
-                      "(tool, patient, record count, date range).", {}, []))
+        specs.append(("list_outputs", FINDABLE_LIST if findable else "List every stored tool output with its handle "
+                      "and a short label (tool, patient, record count, date range).", {}, []))
     return specs
+
+
+# --proxy-findable descriptions. Production Codex finds deferred MCP tools by filtering a tool list on words such as
+# patient, encounter, note, allergy, medication, order, lab, message; these name what stored outputs actually hold.
+FINDABLE_WHAT = ("Search the stored full text of EHR tool results, such as a patient's chart (encounters and "
+                 "clinician notes, history, allergies, medications, labs, orders) or inbox messages. Long results are "
+                 "cut and stored under a handle such as OUT-7.")
+FINDABLE_SEARCH_V1 = (f"{FINDABLE_WHAT} Returns lines containing the query text (case-insensitive), with their line "
+                      "numbers and one line of context.")
+FINDABLE_READ = ("Read a range of lines from the stored full text of an EHR tool result (a patient's chart: "
+                 "encounters and notes, history, allergies, medications, labs, orders; or inbox messages), by handle "
+                 "such as OUT-7.")
+FINDABLE_LIST = ("List every stored EHR tool result (patient chart reads: encounters and notes, history, allergies, "
+                 "medications, labs, orders; inbox messages) with its handle and a short label (tool, patient, "
+                 "record count, date range).")
 
 
 PROXY_TOOL_SPECS = [

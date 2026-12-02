@@ -63,6 +63,7 @@ ehr/                  agentic mock EHR (sandbox)
   oracle.py           cheating solver that reads hidden state (pipeline checks only)
   ledger.py           list_my_actions: automatic action log with evidence links (--ledger)
   ledger_demo.py      offline scripted demo of list_my_actions
+  ledger_replay.py    replay a logged run's calls with ledger v2 options, offline
   difficulty_check.py scripted strategies showing each difficulty knob works
   output_proxy.py     lossless output proxy and its search methods (Fix 2, below)
   search_eval.py      offline retrieval check of the proxy's search methods
@@ -276,12 +277,45 @@ python -m pytest tests/test_ledger.py
 python -m headtohead.run --tasks data/ehr_l4_long/marathon --levels 4 --limit 0 --workers 1 --model gpt-6-luna --harnesses codex-shipped+ledger codex-shipped+proxy+ledger --out runs/h2h_ledger
 ```
 
+### Ledger v2 (untested with agents)
+
+On Dec 1, `codex-shipped+proxy+ledger` got 40 of 48 marathon subtasks and 20 of 20 single tasks. Codex rarely called `list_my_actions`, and never where it would have helped. Production Codex treats MCP tools as deferred and looks them up again after a compaction, so a pull tool can drop out of sight (`reports/ledger_v2.md`). Ledger v2 pushes short server records into results the agent reads anyway. Server flags, all off by default (each implies `--ledger`; with none, results and state are byte-identical to before):
+
+- `--ledger-push`: a read of a patient already acted on ends with that patient's earlier actions; `read_inbox` adds them for patients named in new messages; `cancel_action` adds the patient's remaining active actions.
+- `--ledger-finish`: `finish` lists the current task's active and cancelled actions and its patients with no active action.
+- `--ledger-gap`: process nudge. A write's result notes a cut proxy output of that patient that was never searched or read back (once per output). Nothing is blocked. Report it as a process check, not context management.
+
+Every note is marked as an automatic server record and fits the 8,000-character budget with its result. Runner conditions: `+ledger-push`, `+ledger-finish`, `+ledger-gap`, `+ledger2` (push and finish), `+ledger2-gap` (all three), for example `codex-shipped+proxy+ledger-gap`. Prompt and grading unchanged. Tests: `tests/test_ledger_v2.py`.
+
+Offline replay of a logged run (needs only its job folder and task file): shows what the agent would have seen at each call with the options on, and checks that the plain replay reproduces the logged actions.
+
+```
+python -m ehr.ledger_replay runs/ledger_l4_long16/jobs/marathon-L4-000__codex-shipped+proxy+ledger__w48000 --gap --finish
+python -m ehr.ledger_replay JOB --all --patients P0055
+```
+
+### Findable proxy tools (untested with agents)
+
+Production Codex finds deferred MCP tools by filtering its tool list on words such as patient, encounter, note or medication, and after a compaction its narrow lookups stopped returning `search_output` (`reports/ledger_v2.md`). Server flag `--proxy-findable`, runner variant `findable`, off by default: the descriptions of `search_output`, `read_output`, `list_outputs` and `list_my_actions` name what stored outputs hold (a patient's chart: encounters and clinician notes, history, allergies, medications, labs, orders; inbox messages), and the note on a cut output names the hidden lines and the EHR tools. Names, arguments, search behavior and grading are unchanged. It stacks with any proxy or ledger variant (`codex-shipped+proxy+findable`, `codex-shipped+proxy+findable+ledger2`, `codex-shipped+proxy+findable+ledger-gap`, `codex-shipped+proxy2-full+findable`); alone it is rejected. Tests: `tests/test_findable.py`.
+
+Offline check of Codex's real tool lookups against the tool list with and without the flag (read only; needs the `ours` run folders):
+
+```
+python -m headtohead.calls --lookups ~/ours-work/runs/*codex-shipped*
+```
+
 ## Analysis scripts
 
-Miss breakdown: which subtasks each condition missed and why (buried allergy, session note, crash, other), plus proxy tool use. Run on Riya's machine, where the run folders are:
+Miss breakdown: which subtasks each condition missed and why (buried allergy, session note, distractor threshold, crash, other), plus proxy tool use. Run on Riya's machine, where the run folders are:
 
 ```
 python -m headtohead.breakdown runs/h2h_l4 runs/h2h_l4_long runs/h2h_l4_long3 runs/h2h_l4_long16 --out reports/headtohead_breakdown.md
+```
+
+Per-task tool use in marathons (encounter reads, searches, `list_my_actions`, writes) and, when the `ours` run folder is still on disk, each compaction and Codex tool lookup with whether it returned `search_output`:
+
+```
+python -m headtohead.calls runs/ledger_l4_long16 runs/search_l4_long16
 ```
 
 Proxy upper bound on CHI-Bench: buckets production Codex's failed public trials by what happened to their truncated outputs, and estimates how many failures a lossless output proxy could address (`reports/chibench_proxy_bound.md`):
