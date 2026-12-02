@@ -79,6 +79,9 @@ SERVER_VARIANTS = {
     "ledger-gap": ["--ledger", "--ledger-gap"],  # process nudge: a write notes cut outputs never searched
     "ledger2": ["--ledger", "--ledger-push", "--ledger-finish"],
     "ledger2-gap": ["--ledger", "--ledger-push", "--ledger-finish", "--ledger-gap"],
+    # Findable proxy tools (reports/ledger_v2.md): descriptions with the words Codex filters its tool list on, and a
+    # cut-output note that names the hidden lines and the EHR tools. Text only; stacks with any proxy or ledger variant.
+    "findable": ["--proxy-findable"],
 }
 
 
@@ -100,7 +103,10 @@ def condition_variants(cond: str) -> list[str]:
 
 def server_args(cond: str) -> list[str]:
     """Extra MCP server flags for a condition, from its server variants in order."""
-    return [a for v in condition_variants(cond) for a in SERVER_VARIANTS.get(v, [])]
+    variants = condition_variants(cond)
+    if "findable" in variants and not any(v.startswith(("proxy", "ledger")) for v in variants):
+        raise SystemExit(f"findable changes only proxy and ledger tool text; add a proxy or ledger variant in {cond!r}")
+    return [a for v in variants for a in SERVER_VARIANTS.get(v, [])]
 
 
 def load_tasks(task_dirs, families, levels, limit) -> list[tuple[Path, dict]]:
@@ -290,8 +296,9 @@ def main() -> None:
                     default=["codex-shipped", "codex", "codex-shipped+verify", "codex-shipped+proxy"],
                     help="conditions: a harness, or HARNESS+VARIANT[+VARIANT...] (verify: prompt addition; proxy: lossless "
                          "output proxy; proxy2, proxy2-bm25, ...: proxy v2 with one search method each, see SERVER_VARIANTS; "
-                         "ledger: list_my_actions action log; ledger-push, ledger-finish, ledger-gap, ledger2, ledger2-gap: ledger v2), "
-                         "e.g. codex-shipped+proxy2-full+ledger or codex-shipped+proxy+ledger2")
+                         "ledger: list_my_actions action log; ledger-push, ledger-finish, ledger-gap, ledger2, ledger2-gap: ledger v2; "
+                         "findable: proxy and ledger tool descriptions that keyword tool lookups find), "
+                         "e.g. codex-shipped+proxy2-full+ledger, codex-shipped+proxy+ledger2 or codex-shipped+proxy+findable")
     ap.add_argument("--windows", nargs="+", type=int, default=[48000])
     ap.add_argument("--model", default="gpt-5.6-terra")
     ap.add_argument("--lane", default="subscription", choices=["subscription", "api"])
@@ -329,6 +336,8 @@ def main() -> None:
             r = json.loads(line)
             if r["status"] == "completed":
                 done.add(r["job"])
+    for h in args.harnesses:  # fail before any run on a bad condition
+        server_args(h)
     jobs = [(p, t, h, w) for w in args.windows for p, t in tasks for h in args.harnesses
             if job_id(t, h, w) not in done]
     print(f"{len(jobs)} runs to do ({len(done)} already completed)")
