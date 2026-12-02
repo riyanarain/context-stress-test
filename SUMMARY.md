@@ -23,7 +23,7 @@ Where does production Codex break on long healthcare workflows, how much of that
 
 4. Why production missed. Two causes: amoxicillin ordered for a patient whose penicillin allergy was buried mid-chart and cut off, and a session note from task 3 not applied in later tasks. The proxy fixed both. The note survived compaction (56 of 58 times), so production had the instruction and did not follow it. Our hypothesis is distraction from long truncated outputs.
 5. Link back to CHI-Bench. 59% of Codex's failed trials had evidence or policy text cut off and never retrieved. A proxy-style fix could address at most about 55% of failures, and realistically about 10% (pass rate from 22% to about 30%). Lost context is a real but minority cause.
-6. Second model (gpt-5.6-terra). Production made no misses (20 of 20 single tasks, 48 of 48 marathon tasks), so the failure depends on the model. The proxy matched it (20 of 20, 48 of 48) with fewer calls and 19% less time. The lab's release missed 2 single tasks and 2 of 32 marathon tasks; verify missed 1 single task and none of 32 marathon tasks.
+6. Second model (gpt-5.6-terra). Production made no misses (20 of 20 single tasks, 48 of 48 marathon tasks), so the failure depends on the model. The proxy matched it (20 of 20, 48 of 48) with fewer calls and 19% less time. The lab's release missed 2 single tasks and 5 of 48 marathon tasks; verify missed 1 single task and none of 48 marathon tasks, at about 28% more calls.
 
 ## Conditions
 
@@ -56,7 +56,7 @@ Synthetic Synthea patients served as an MCP tool server. Each task is a JSON fil
 
 ## Limits
 
-- Two models; the lab's release and verify ran two terra marathons each.
+- Two models, three marathons per condition on each.
 - Synthetic patients and tasks we designed.
 - The CHI-Bench analysis is correlational, and no Marathon traces are public.
 - Three marathons per condition.

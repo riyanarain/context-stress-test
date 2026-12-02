@@ -36,9 +36,9 @@ The pilot ran out of ChatGPT quota partway through (the account was on the Free 
 | Experiment | Production | Lab's release | Production + verify | Production + proxy |
 |---|---|---|---|---|
 | Long charts without paging (level 4), 20 tasks | 20 of 20 (43 calls) | 18 of 20 (48 calls) | 19 of 20 (96 calls) | 20 of 20 (40 calls) |
-| 16-task marathons | 48 of 48 over three (277 calls, 625 s per marathon) | 30 of 32 over two (1,901 and 2,124 s) | 32 of 32 over two (385 and 298 calls) | 48 of 48 over three (266 calls, 507 s) |
+| 16-task marathons | 48 of 48 over three (277 calls, 625 s per marathon) | 43 of 48 over three (15, 15, 13; 1,900 to 2,520 s per marathon) | 48 of 48 over three (about 355 calls) | 48 of 48 over three (266 calls, 507 s) |
 
-terra made none of the buried-allergy or session-note misses that gpt-6-luna made, so the failure depends on the model. On terra the proxy matched production at about 4% fewer tool calls and 19% less time. The lab's release and verify ran two marathons each (quota).
+terra made none of the buried-allergy or session-note misses that gpt-6-luna made, so the failure depends on the model. On terra the proxy matched production at about 4% fewer tool calls and 19% less time. All four conditions ran the same three marathons.
 
 ## Why each condition missed ([headtohead_breakdown.md](headtohead_breakdown.md))
 
