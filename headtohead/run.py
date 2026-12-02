@@ -27,6 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ehr.families import FAMILIES
+from ehr.variants import VARIANT_FAMILIES
 from ehr.grade_state import grade_state
 
 REPO = Path(__file__).resolve().parent.parent
@@ -50,20 +51,67 @@ Before you call finish, check your work against the system, not your memory:
 3. Confirm each required action is recorded, cancel any action that no longer applies, and take any that are missing.
 If a tool output was cut short, query it again more narrowly (for example with test_name) before relying on it.
 If you see an [ALERT], re-read the records it mentions.""",
+    # Workaround for a crash in the lab harness's data-structure check (reports/proxy_v2.md): it fails on a
+    # field type given as a list. This only restates the descriptor format; use it with --harness codex.
+    "schemahint": """
+If you write data structure descriptors, give each field's "type" as one type name, such as "string", "number",
+"integer", "boolean", "date", "array" or "object". Never give a list of types such as ["string", "null"].""",
 }
 
 
 # Variants that change the tool server instead of the prompt.
+_PROXY2 = ["--proxy-budget", "8000", "--proxy-v2"]
 SERVER_VARIANTS = {
     "proxy": ["--proxy-budget", "8000"],  # lossless output proxy (ehr/output_proxy.py)
+    # Proxy v2: every result stored, list_outputs, search without a handle; one variant per search method.
+    "proxy2": _PROXY2,  # literal search, as in proxy
+    "proxy2-terms": _PROXY2 + ["--proxy-search", "terms"],
+    "proxy2-fuzzy": _PROXY2 + ["--proxy-search", "fuzzy"],
+    "proxy2-records": _PROXY2 + ["--proxy-search", "records"],
+    "proxy2-bm25": _PROXY2 + ["--proxy-search", "bm25"],
+    "proxy2-records-syn": _PROXY2 + ["--proxy-search", "records", "--proxy-synonyms"],
+    "proxy2-bm25-syn": _PROXY2 + ["--proxy-search", "bm25", "--proxy-synonyms"],
+    "proxy2-toc": _PROXY2 + ["--proxy-toc"],
+    "proxy2-full": _PROXY2 + ["--proxy-search", "bm25", "--proxy-synonyms", "--proxy-toc"],
+    "proxy3": _PROXY2 + ["--proxy-search", "concept", "--proxy-synonyms"],  # concept search (ehr/search_bench.py)
+    "proxy3-digest": _PROXY2 + ["--proxy-search", "concept", "--proxy-synonyms", "--proxy-digest"],
+    # proxy3 plus patient labels: a patient ID filter scopes the search, and results name each handle's patient.
+    "proxy3p": _PROXY2 + ["--proxy-search", "concept", "--proxy-synonyms", "--proxy-patient-labels"],
+    "ledger": ["--ledger"],  # automatic action log with evidence links (ehr/ledger.py)
+    # Ledger v2 (reports/ledger_v2.md): the server pushes short records into results the agent reads anyway.
+    "ledger-push": ["--ledger", "--ledger-push"],  # earlier actions on a patient, shown when it is read again
+    "ledger-finish": ["--ledger", "--ledger-finish"],  # finish lists the current task's actions
+    "ledger-gap": ["--ledger", "--ledger-gap"],  # process nudge: a write notes cut outputs never searched
+    "ledger2": ["--ledger", "--ledger-push", "--ledger-finish"],
+    "ledger2-gap": ["--ledger", "--ledger-push", "--ledger-finish", "--ledger-gap"],
+    # Findable proxy tools (reports/ledger_v2.md): descriptions with the words Codex filters its tool list on, and a
+    # cut-output note that names the hidden lines and the EHR tools. Text only; stacks with any proxy or ledger variant.
+    "findable": ["--proxy-findable"],
 }
 
 
 def split_condition(cond: str) -> tuple[str, str | None]:
-    harness, _, variant = cond.partition("+")
-    if variant and variant not in VARIANTS and variant not in SERVER_VARIANTS:
-        raise SystemExit(f"unknown variant {variant!r}; known: {sorted(VARIANTS) + sorted(SERVER_VARIANTS)}")
-    return harness, variant or None
+    """HARNESS or HARNESS+VARIANT[+VARIANT...]; returns the harness and the variants joined by '+'."""
+    harness, *variants = cond.split("+")
+    for v in variants:
+        if v not in VARIANTS and v not in SERVER_VARIANTS:
+            raise SystemExit(f"unknown variant {v!r}; known: {sorted(VARIANTS) + sorted(SERVER_VARIANTS)}")
+    if len(set(variants)) != len(variants):
+        raise SystemExit(f"repeated variant in {cond!r}")
+    return harness, "+".join(variants) or None
+
+
+def condition_variants(cond: str) -> list[str]:
+    _, variant = split_condition(cond)
+    return variant.split("+") if variant else []
+
+
+def server_args(cond: str) -> list[str]:
+    """Extra MCP server flags for a condition, from its server variants in order."""
+    variants = condition_variants(cond)
+    if "findable" in variants and not any(v.startswith(("proxy", "ledger")) for v in variants):
+        raise SystemExit(f"findable changes only proxy and ledger tool text; add a proxy or ledger variant in {cond!r}")
+    return [a for v in variants for a in SERVER_VARIANTS.get(v, [])]
 
 
 def load_tasks(task_dirs, families, levels, limit) -> list[tuple[Path, dict]]:
@@ -144,10 +192,11 @@ def regrade(out: Path) -> None:
 
 
 def build_command(args, task: dict, cond: str, window: int, mcp_path: Path) -> list[str]:
-    harness, variant = split_condition(cond)
+    harness, _ = split_condition(cond)
     prompt = PROMPT.format(today=task["today"], instructions=task["instructions"])
-    if variant in VARIANTS:
-        prompt += "\n" + VARIANTS[variant]
+    for v in condition_variants(cond):
+        if v in VARIANTS:
+            prompt += "\n" + VARIANTS[v]
     cmd = [args.ours_bin, "run", "--harness", harness, "--model", args.model, "--context-window", str(window),
            "--lane", args.lane, "--prompt", prompt,
            "--task", run_task_id(task, cond, window), "--mcp-servers", str(mcp_path),
@@ -172,8 +221,7 @@ def run_one(args, task_path: Path, task: dict, harness: str, window: int, out: P
     if state.exists():
         state.unlink()
     mcp_path = jdir / "mcp_servers.json"
-    _, variant = split_condition(harness)
-    mcp_path.write_text(json.dumps(mcp_config(task_path, state, args.python, SERVER_VARIANTS.get(variant)), indent=2))
+    mcp_path.write_text(json.dumps(mcp_config(task_path, state, args.python, server_args(harness)), indent=2))
     cmd = build_command(args, task, harness, window, mcp_path)
     runs_root = Path(args.runs_root).expanduser()
     runs_root.mkdir(parents=True, exist_ok=True)
@@ -246,12 +294,17 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tasks", nargs="+", default=["data/ehr/tasks"],
                     help="task folders; for marathons use data/ehr/marathon data/ehr/marathon_singles")
-    ap.add_argument("--families", nargs="+", default=FAMILIES, choices=FAMILIES)
+    ap.add_argument("--families", nargs="+", default=FAMILIES + VARIANT_FAMILIES, choices=FAMILIES + VARIANT_FAMILIES)
     ap.add_argument("--levels", nargs="+", type=int, default=[0, 2])
     ap.add_argument("--limit", type=int, default=1, help="tasks per (family, level); 0 = all")
     ap.add_argument("--harnesses", nargs="+",
                     default=["codex-shipped", "codex", "codex-shipped+verify", "codex-shipped+proxy"],
-                    help="conditions: a harness, or HARNESS+VARIANT (verify: prompt addition; proxy: lossless output proxy)")
+                    help="conditions: a harness, or HARNESS+VARIANT[+VARIANT...] (verify: prompt addition; proxy: lossless "
+                         "output proxy; proxy2, proxy2-bm25, ...: proxy v2 with one search method each, see SERVER_VARIANTS; "
+                         "proxy3, proxy3p: concept search, proxy3p with patient-scoped search and patient labels; "
+                         "ledger: list_my_actions action log; ledger-push, ledger-finish, ledger-gap, ledger2, ledger2-gap: ledger v2; "
+                         "findable: proxy and ledger tool descriptions that keyword tool lookups find), "
+                         "e.g. codex-shipped+proxy2-full+ledger, codex-shipped+proxy+ledger2 or codex-shipped+proxy+findable")
     ap.add_argument("--windows", nargs="+", type=int, default=[48000])
     ap.add_argument("--model", default="gpt-5.6-terra")
     ap.add_argument("--lane", default="subscription", choices=["subscription", "api"])
@@ -289,6 +342,8 @@ def main() -> None:
             r = json.loads(line)
             if r["status"] == "completed":
                 done.add(r["job"])
+    for h in args.harnesses:  # fail before any run on a bad condition
+        server_args(h)
     jobs = [(p, t, h, w) for w in args.windows for p, t in tasks for h in args.harnesses
             if job_id(t, h, w) not in done]
     print(f"{len(jobs)} runs to do ({len(done)} already completed)")

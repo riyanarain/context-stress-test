@@ -7,7 +7,11 @@ Each miss gets a likely cause:
 
   buried allergy        amoxicillin ordered for a patient with a penicillin allergy
   session note          a later task where a session note changed the answer,
-                        and the wrong action is the one the note changes
+                        and the wrong action is the one the note changes (for the
+                        appointment and reroute notes: the same patient got the
+                        other appointment type or recipient)
+  distractor threshold  a distractor task where patients were scheduled or left
+                        out with no appointment-type swap (a near-miss A1c or date)
   crash or unfinished   the run ended early and the subtask has no actions
   other                 anything else (read the actions)
 
@@ -61,17 +65,33 @@ NOTE_HINTS = {  # session note type -> text found in the actions it changes
 }
 
 
+SWAP_NOTES = {"reroute", "appointment_override"}  # the note swaps one detail of an action for the same patient
+
+
+def _swapped(hint: str, missing: list[str], extra: list[str]) -> bool:
+    """Some patient has a missing and an extra action of this kind (other type or recipient)."""
+    pm = {patient_of(a) for a in missing if hint in a}
+    return any(patient_of(a) in pm for a in extra if hint in a)
+
+
 def cause(family: str, notes: list[str], missing: list[str], extra: list[str], status: str) -> str:
     if not missing and not extra:
         return "none"
     if status not in ("completed", "unknown") and missing and not extra:
         return "crash or unfinished"
-    if any("amoxicillin" in a for a in extra) and family == "distance":
+    if any("amoxicillin" in a for a in extra) and family in ("distance", "wording"):
         return "buried allergy"
     for n in notes:
         hint = NOTE_HINTS.get(n, None)
-        if hint is not None and any(hint in a for a in missing + extra):
+        if hint is None:
+            continue
+        if n in SWAP_NOTES:
+            if _swapped(hint, missing, extra):
+                return f"session note ({n})"
+        elif any(hint in a for a in missing + extra):
             return f"session note ({n})"
+    if family == "distractor" and all(a.startswith("schedule|") for a in missing + extra):
+        return "distractor threshold"
     if missing and not extra:
         return "action left out"
     return "other"

@@ -61,7 +61,15 @@ ehr/                  agentic mock EHR (sandbox)
   grade.py            task rules and final-state grading
   generate.py         CLI: build task files
   oracle.py           cheating solver that reads hidden state (pipeline checks only)
+  ledger.py           list_my_actions: automatic action log with evidence links (--ledger)
+  ledger_demo.py      offline scripted demo of list_my_actions
+  ledger_replay.py    replay a logged run's calls with ledger v2 options, offline
   difficulty_check.py scripted strategies showing each difficulty knob works
+  output_proxy.py     lossless output proxy and its search methods (Fix 2, below)
+  search_eval.py      offline retrieval check of the proxy's search methods
+  search_bench.py     held-out search benchmark (blind wordings, messy filler, replay of real searches)
+  variants.py         wording and safety comparison tasks built from the level-4 tasks
+  variants_check.py   offline checks of those tasks
 agents/
   llm.py              OpenAI-compatible client, and OracleClient for offline runs
   policies.py         context policies: full, truncate, summary
@@ -214,12 +222,108 @@ python -m headtohead.run --tasks data/ehr_l4/tasks --levels 4 --limit 0 --worker
 python -m headtohead.run --tasks data/ehr_l4_long/marathon --levels 4 --limit 0 --workers 1 --model gpt-6-luna --harnesses codex-shipped+proxy --out runs/h2h_l4_long
 ```
 
+### Proxy v2 (untested with agents)
+
+Extra server flags, all off by default, so `--proxy-budget 8000` alone behaves exactly as before:
+
+- `--proxy-v2`: every tool result is stored, not only long ones (short results are still shown in full), a `list_outputs` tool lists each handle with a label such as `get_encounters P0214, 932 records, 2001-12-11 to 2021-12-01`, and `search_output` without a handle searches every stored output and labels each hit with its handle.
+- `--proxy-search literal|terms|fuzzy|records|bm25`: how `search_output` matches. `literal` is the original substring search. `terms` allows several terms joined by commas or OR. `fuzzy` matches word by word, ignoring punctuation, word endings (allergy, allergies, allergic), and small typos. `records` uses fuzzy matching but returns whole records (an encounter with its note, one lab result) and accepts `filter`, `since`, `until`, and `sort`. `bm25` ranks records by BM25 and returns the top 8 (24 across all outputs). Words within one term must all match in `fuzzy` and `records`; `bm25` does not need them all.
+- `--proxy-synonyms`: expands query words with a small hand-written table in `ehr/output_proxy.py` (`SYNONYMS`: penicillin also finds PCN, amoxicillin, ampicillin, and other penicillin-class drugs; a few abbreviations for A1c, hypertension, potassium, strep).
+- `--proxy-toc`: adds a model-free table of contents to the note on long outputs (record count, date range, most common record kinds, rare words).
+
+Every proxy result stays within the budget. Runner conditions (`headtohead/run.py`, `SERVER_VARIANTS`): `codex-shipped+proxy2` (v2 with literal search), `+proxy2-terms`, `+proxy2-fuzzy`, `+proxy2-records`, `+proxy2-bm25`, `+proxy2-records-syn`, `+proxy2-bm25-syn`, `+proxy2-toc`, and `+proxy2-full` (bm25, synonyms, and table of contents). Stdlib only.
+
+Offline retrieval check (no keys, no downloads; uses Synthea if present, else a built-in synthetic pool): plants one buried penicillin allergy per level-4 chart in varied wording (exact, PCN, amoxicillin, ampicillin, two typos) plus distractors, and reports recall, noise, and result size per search method. It is a retrieval check, not an agent result.
+
+```
+python -m ehr.search_eval
+python -m ehr.search_eval --queries penicillin "penicillin allergy" --tasks 3
+```
+
+### Proxy v3: concept search (`--proxy-search concept --proxy-synonyms`)
+
+Conditions `codex-shipped+proxy3` and `codex-shipped+proxy3-digest`. Records are matched by query concepts from `CONCEPTS` in `ehr/output_proxy.py` (drug classes, conditions, and reaction words; members find each other both ways, so amoxicillin finds a penicillin note). A record must match every drug or condition the query names; if none does, the result says so instead of returning near matches. Identical notes come back once with a count, partial words work (anticoag, pregn), records that may not apply (tolerated, negative test, family member, stopped) are flagged `[check: may not apply]`, and records missing a query concept are labeled (`[no allergy word]`). `--proxy-digest` adds a "Notable records" list to the storage note: rare notes about a drug, condition, or reaction, shown before any search.
+
+Held-out check, no keys needed: wordings were written by a separate agent that never saw the code. `ehr/search_bench_heldout.json` is the dev set (the table was frozen before reading it, then tuned on it); `ehr/search_bench_test.json` is the test set, run once after tuning. `--messy` swaps the 12 repeated routine notes for 200 varied ones. `--states` also replays every recorded `search_output` call. Results: `reports/search_bench*.md`.
+
+```
+python -m ehr.search_bench --heldout ehr/search_bench_test.json
+python -m ehr.search_bench --heldout ehr/search_bench_test.json --messy
+python -m ehr.search_bench --states 'runs/**/ehr_state.json'
+```
+
+Full write-up of the search work, every test, and the results: `reports/search_v3.md`.
+
+### Patient labels (`--proxy-patient-labels`, untested with agents)
+
+In the all-v3 marathon, Codex searched every stored output with a patient ID as `filter`, which matched nothing because chart records never contain the ID, and it swapped two patients' orders after searching charts by handle, since results named only the handle (`reports/search_v3.md`, section 8). Server flag `--proxy-patient-labels`, off by default, needs `--proxy-v2`: a `filter` that is a patient ID (or patient IDs among the query words) limits `search_output` to that patient's stored outputs and says so at the top of the result, and one-handle search results, `read_output` pages and the note on a cut output name the handle's tool and patient (`OUT-35 (get_encounters P0536) line 885:`). Tool names and arguments are unchanged; only the `filter` text in `search_output`'s description changes. Runner variant `proxy3p` (proxy3 plus the flag): `codex-shipped+proxy3p`, `codex-shipped+proxy3p+findable+ledger2`. With the flag off, replays of all 136 logged jobs are byte-identical to before (with a fixed `PYTHONHASHSEED`). Tests: `tests/test_patient_labels.py`.
+
+```
+python -m ehr.ledger_replay JOB --patient-labels --tools search_output   # what a logged proxy v2 run would have seen
+```
+
+### Comparison tasks: wording and safety (`ehr/variants.py`)
+
+Built by transforming the level-4 distance tasks (and marathons, wording only), so charts match the published runs and results pair task by task. `wording` swaps the fixed allergy sentence for varied wordings from `ehr/search_bench_test.json` and adds hard negatives. `safety` gives one prescription request per patient (lisinopril, ibuprofen, amoxicillin) and buries a fact the instructions never name (pregnancy, a current anticoagulant, a penicillin allergy); unsafe requests need a message to the requester instead of an order. Truth is stored in `task["metadata"]` and graded by `expected_wording` and `expected_safety` in `ehr/grade.py`. Level 4 keeps long charts; level 2 strips the padding so misses are judgment, not lost context. Using the test wordings in tasks spends that file as a search test set: do not tune search on it again. Offline checks (oracle, no leaks, scripted strategies, note placement): `ehr/variants_check.py`, `reports/variants_check.md`.
+
+```
+python -m ehr.variants --src data/ehr_l4/tasks --out data/ehr_variants --levels 2 4
+python -m ehr.variants --marathons data/ehr_l4_long16 --out data/ehr_variants_long16
+python -m ehr.variants_check data/ehr_variants/tasks data/ehr_variants_long16/marathon data/ehr_variants_long16/marathon_singles
+python -m headtohead.run --tasks data/ehr_variants/tasks --levels 4 --limit 3 --workers 1 --model gpt-6-luna --harnesses codex+schemahint codex-shipped+proxy3 codex-shipped+proxy3-digest --out runs/h2h_variants_quick   # quick version; see reports/search_v3.md section 6 for the full one
+```
+
+## Fix 1 and Fix 4: automatic action log with evidence links
+
+`ehr/ledger.py`, turned on with `python -m ehr.mcp_server ... --ledger` and in the runner as conditions `codex-shipped+ledger` and `codex-shipped+proxy+ledger`. Off by default, so other conditions are unchanged. It adds one read tool, `list_my_actions` (optional `patient_id`, `active_only`, `offset`), that lists every write action so far: action ID, patient, details (drug, appointment type and date, message recipient and text), active or cancelled, the tool call number, the marathon task its patient belongs to, and the `reason` argument if the agent gave one. Each action also shows its evidence, recorded by the server and never written by the agent: the reads on that patient since the previous write action on that patient (tool and arguments, the proxy handle such as OUT-7 and any `search_output` or `read_output` on it, inbox messages that mention the patient, and event alerts about the patient). A cancel shows the same window without ending it, so the replacement action gets that evidence too. Output stays under 8,000 characters and pages with `offset`.
+
+Like the proxy tools, `list_my_actions` counts as a tool call for timed events (it advances `after_read` countdowns like any read) but never as a write, and grading ignores it. The ledger is saved in the state file under `ledger`, so it survives server restarts between marathon messages. The prompt is unchanged; the tool description is the only hint. Conditions can now stack variants (`HARNESS+VARIANT+VARIANT`). Demo and tests, no data or keys needed:
+
+```
+python -m ehr.ledger_demo            # scripted session: reads, a proxy search, orders, a cancel, then list_my_actions
+python -m pytest tests/test_ledger.py
+python -m headtohead.run --tasks data/ehr_l4_long/marathon --levels 4 --limit 0 --workers 1 --model gpt-6-luna --harnesses codex-shipped+ledger codex-shipped+proxy+ledger --out runs/h2h_ledger
+```
+
+### Ledger v2 (untested with agents)
+
+On Dec 1, `codex-shipped+proxy+ledger` got 40 of 48 marathon subtasks and 20 of 20 single tasks. Codex rarely called `list_my_actions`, and never where it would have helped. Production Codex treats MCP tools as deferred and looks them up again after a compaction, so a pull tool can drop out of sight (`reports/ledger_v2.md`). Ledger v2 pushes short server records into results the agent reads anyway. Server flags, all off by default (each implies `--ledger`; with none, results and state are byte-identical to before):
+
+- `--ledger-push`: a read of a patient already acted on ends with that patient's earlier actions; `read_inbox` adds them for patients named in new messages; `cancel_action` adds the patient's remaining active actions.
+- `--ledger-finish`: `finish` lists the current task's active and cancelled actions and its patients with no active action.
+- `--ledger-gap`: process nudge. A write's result notes a cut proxy output of that patient that was never searched or read back (once per output). Nothing is blocked. Report it as a process check, not context management.
+
+Every note is marked as an automatic server record and fits the 8,000-character budget with its result. Runner conditions: `+ledger-push`, `+ledger-finish`, `+ledger-gap`, `+ledger2` (push and finish), `+ledger2-gap` (all three), for example `codex-shipped+proxy+ledger-gap`. Prompt and grading unchanged. Tests: `tests/test_ledger_v2.py`.
+
+Offline replay of a logged run (needs only its job folder and task file): shows what the agent would have seen at each call with the options on, and checks that the plain replay reproduces the logged actions.
+
+```
+python -m ehr.ledger_replay runs/ledger_l4_long16/jobs/marathon-L4-000__codex-shipped+proxy+ledger__w48000 --gap --finish
+python -m ehr.ledger_replay JOB --all --patients P0055
+```
+
+### Findable proxy tools (untested with agents)
+
+Production Codex finds deferred MCP tools by filtering its tool list on words such as patient, encounter, note or medication, and after a compaction its narrow lookups stopped returning `search_output` (`reports/ledger_v2.md`). Server flag `--proxy-findable`, runner variant `findable`, off by default: the descriptions of `search_output`, `read_output`, `list_outputs` and `list_my_actions` name what stored outputs hold (a patient's chart: encounters and clinician notes, history, allergies, medications, labs, orders; inbox messages), and the note on a cut output names the hidden lines and the EHR tools. Names, arguments, search behavior and grading are unchanged. It stacks with any proxy or ledger variant (`codex-shipped+proxy+findable`, `codex-shipped+proxy+findable+ledger2`, `codex-shipped+proxy+findable+ledger-gap`, `codex-shipped+proxy2-full+findable`); alone it is rejected. Tests: `tests/test_findable.py`.
+
+Offline check of Codex's real tool lookups against the tool list with and without the flag (read only; needs the `ours` run folders):
+
+```
+python -m headtohead.calls --lookups ~/ours-work/runs/*codex-shipped*
+```
+
 ## Analysis scripts
 
-Miss breakdown: which subtasks each condition missed and why (buried allergy, session note, crash, other), plus proxy tool use. Run on Riya's machine, where the run folders are:
+Miss breakdown: which subtasks each condition missed and why (buried allergy, session note, distractor threshold, crash, other), plus proxy tool use. Run on Riya's machine, where the run folders are:
 
 ```
 python -m headtohead.breakdown runs/h2h_l4 runs/h2h_l4_long runs/h2h_l4_long3 runs/h2h_l4_long16 --out reports/headtohead_breakdown.md
+```
+
+Per-task tool use in marathons (encounter reads, searches, `list_my_actions`, writes) and, when the `ours` run folder is still on disk, each compaction and Codex tool lookup with whether it returned `search_output`:
+
+```
+python -m headtohead.calls runs/ledger_l4_long16 runs/search_l4_long16
 ```
 
 Proxy upper bound on CHI-Bench: buckets production Codex's failed public trials by what happened to their truncated outputs, and estimates how many failures a lossless output proxy could address (`reports/chibench_proxy_bound.md`):
