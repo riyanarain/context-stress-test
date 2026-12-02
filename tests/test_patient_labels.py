@@ -161,3 +161,17 @@ def test_runner_conditions():
     assert server_args("codex-shipped+proxy3p+findable+ledger2") == SERVER_VARIANTS["proxy3p"] + [
         "--proxy-findable", "--ledger", "--ledger-push", "--ledger-finish"]
     assert "--proxy-patient-labels" not in server_args("codex-shipped+proxy3+findable+ledger2")
+
+
+def test_replay_with_patient_labels():
+    from ehr import ledger_replay
+
+    task = build("distance", 4)
+    pid = next(p for p, v in task["patients"].items() if any("penicillin" in e["note"].lower() for e in v["encounters"]))
+    flags = vars(build_parser().parse_args(["--task", "t", "--state", "s", "--proxy-budget", "8000", "--proxy-v2",
+                                            "--proxy-search", "concept", "--proxy-synonyms"]))
+    calls = [{"tool": "get_encounters", "args": {"patient_id": pid}},
+             {"tool": "search_output", "args": {"query": "penicillin", "filter": pid}}]
+    rows = ledger_replay.replay(task, calls, flags, {}, patient_labels=True)
+    assert rows[1]["base"].startswith("No records in any stored output")  # the logged behavior
+    assert rows[1]["v2"].startswith(f"[Search limited to {pid}") and "penicillin" in rows[1]["v2"].split("\n", 1)[1]

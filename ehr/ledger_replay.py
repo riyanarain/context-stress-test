@@ -18,6 +18,7 @@ Usage:
     python -m ehr.ledger_replay ~/runs/ledger_l4_long16/jobs/marathon-L4-000__codex-shipped+proxy+ledger__w48000 --gap
     python -m ehr.ledger_replay JOB --push --finish --gap --patients P0055 P0677
     python -m ehr.ledger_replay JOB --all --tools order_medication finish
+    python -m ehr.ledger_replay JOB --patient-labels --tools search_output   # proxy v2 runs: --proxy-patient-labels
 """
 
 from __future__ import annotations
@@ -56,10 +57,11 @@ def make_session(task: dict, flags: dict, options: dict | None = None):
     return env, (lambda name, args: call_tool(env, proxy, name, args, ledger))
 
 
-def replay(task: dict, calls: list[dict], flags: dict, options: dict) -> list[dict]:
-    """One row per call: index (1-based tool call number), tool, args, base and v2 results."""
+def replay(task: dict, calls: list[dict], flags: dict, options: dict, patient_labels: bool = False) -> list[dict]:
+    """One row per call: index (1-based tool call number), tool, args, base and v2 results. patient_labels adds
+    --proxy-patient-labels to the second session."""
     base_env, base = make_session(task, flags)
-    v2_env, v2 = make_session(task, flags, options)
+    v2_env, v2 = make_session(task, dict(flags, proxy_patient_labels=True) if patient_labels else flags, options)
     rows = []
     for i, c in enumerate(calls, start=1):
         a, b = base(c["tool"], c.get("args") or {}), v2(c["tool"], c.get("args") or {})
@@ -80,6 +82,7 @@ def main() -> None:
     for k in OPTIONS:
         ap.add_argument(f"--{k}", action="store_true", help=f"add --ledger-{k}")
     ap.add_argument("--all", action="store_true", help="all three options")
+    ap.add_argument("--patient-labels", action="store_true", help="add --proxy-patient-labels (runs with --proxy-v2)")
     ap.add_argument("--patients", nargs="*", default=None, help="only notes that mention these patients")
     ap.add_argument("--tools", nargs="*", default=None, help="only notes on these tools")
     args = ap.parse_args()
@@ -89,13 +92,14 @@ def main() -> None:
     task = json.loads(Path(args.task or task_path).expanduser().read_text())
     state = json.loads((job / "ehr_state.json").read_text())
     options = {k: args.all or getattr(args, k) for k in OPTIONS}
-    if not any(options.values()):
-        sys.exit("choose at least one of --push --finish --gap (or --all)")
-    rows = replay(task, state["call_log"], flags, options)
+    if not any(options.values()) and not args.patient_labels:
+        sys.exit("choose at least one of --push --finish --gap --patient-labels (or --all)")
+    rows = replay(task, state["call_log"], flags, options, args.patient_labels)
     final = rows.pop()
     logged = [(a["key"], a["active"]) for a in state["actions"]]
     replayed = [(a["key"], a["active"]) for a in final["base_actions"]]
-    print(f"{job.name}: {len(rows)} calls replayed; options {', '.join(k for k, v in options.items() if v)}; "
+    print(f"{job.name}: {len(rows)} calls replayed; options "
+          f"{', '.join([k for k, v in options.items() if v] + (['patient-labels'] if args.patient_labels else []))}; "
           f"plain replay {'matches' if logged == replayed else 'DOES NOT match'} the logged actions")
 
     task_no, n_notes = 1, 0
@@ -111,7 +115,8 @@ def main() -> None:
                 a = json.dumps(r["args"])
                 print(f"\n[task {task_no}] call #{r['call']} {r['tool']}({a[:120]})")
                 print("  base result: " + r["base"].splitlines()[0][:140] if r["base"] else "  base result: (empty)")
-                print("  added: " + note.replace("\n", "\n         "))
+                tag = "added: " if r["v2"].startswith(r["base"]) else "now:   "  # a replaced result, not a note
+                print("  " + tag + note.replace("\n", "\n         "))
         if r["tool"] == "finish":
             task_no += 1
     print(f"\n{n_notes} calls with notes shown.")
