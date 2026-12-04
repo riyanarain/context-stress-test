@@ -1,4 +1,4 @@
-"""Task variants built from existing task files, for the three-way comparison with the lab's release.
+"""Task variants built from existing task files, for the wording and safety comparisons.
 
 Two families, each made by transforming the level-4 distance tasks (and, for wording, the level-4
 marathons), so the charts stay the same as in the published runs and only the buried notes change.

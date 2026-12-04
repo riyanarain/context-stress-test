@@ -15,7 +15,7 @@ from tests.test_headtohead import args_for, make_task
 from tests.test_ledger import AMOX
 from tests.test_proxy import allergy_patient
 
-# Real lookups production Codex made on Dec 1 (rollouts under ~/ours-work/runs/*codex-shipped*). The first three came
+# Real lookups production Codex made on Dec 1 (rollouts under ~/codex-runs/*codex-shipped*). The first three came
 # after a compaction in marathon-L4-000 (ledger_l4_long16, 11 of 16) and missed search_output.
 NARROW = [
     'text(ALL_TOOLS.filter(x=>/ehr/i.test(x.name) && /allerg|patient|encounter|medication|order|note/i.test('

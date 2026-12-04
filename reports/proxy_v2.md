@@ -1,10 +1,10 @@
-# Proxy v2: smarter search, an action log, and the lab harness crash
+# Proxy v2: smarter search and an action log
 
 Work from Dec 1, on branches `proxy-v2-search`, `proxy-v2-ledger`, and `proxy-v2-all` (both merged). Nothing here changes `main` or the existing conditions: every new feature sits behind a server flag that is off by default, and `codex-shipped+proxy` gives byte-identical output.
 
 ## Why
 
-The output proxy fixed the failures we could produce (a fact lost in a truncated output), but it only does one thing: keep tool outputs and let the agent search them. We listed where the lab's release should still beat it:
+The output proxy fixed the failures we could produce (a fact lost in a truncated output), but it only does one thing: keep tool outputs and let the agent search them. We listed what a plain output store does not cover:
 
 1. Codex's own decisions are not in any tool output, so compaction can lose them.
 2. Long sessions compact many times.
@@ -43,38 +43,26 @@ Caveats: the synonym table and the test wordings were written together, so full 
 
 On real level-4 tasks with all features on, the penicillin note ranked first for both queries on every chart that has one.
 
-## The lab harness crash, and a workaround
-
-Runs on the lab's harness (`--harness codex`) can stop with `context hook: TypeError: unhashable type: 'list'`. In all three crashes we inspected (two 16-task marathons and one single task, `codex+proxy`), Codex had just written a data-structure descriptor with a field type given as a list, `["string", "null"]`. The format expects one type name, and the harness's check seems to crash on the list instead of reporting it as a violation. This is our reading of the files the agent wrote, not of the harness source, which we do not have.
-
-Riya's earlier lab-release runs (no proxy) crashed 4 times, and at least one was this error. The bug explains crashes only: the lab release's 7 other misses in those runs were finished runs with wrong decisions (3 buried allergy, 4 session note).
-
-Workaround: the `schemahint` prompt variant adds one line telling Codex to give each descriptor field's type as one name, never a list. It only restates the descriptor format, but it changes the lab's condition, so we report it as "lab release with a schema hint", not the release as shipped. With it, every lab run so far finished (4 marathons, 0 crashes). To do: report the bug to Yucheng with the crashed run folders.
-
 ## Agent runs on Dec 1 (gpt-6-luna, 48K window)
 
-Marathon results, subtasks correct out of 16. Set A is `ehr_l4_long` (one marathon), set B is `ehr_l4_long16` (two marathons, 000 and 001). Baseline from Riya's earlier runs: production + proxy v1 got 48 of 48 on these three marathons and 20 of 20 single tasks.
+Marathon results, subtasks correct out of 16. Set A is `ehr_l4_long` (one marathon), set B is `ehr_l4_long16` (two marathons, 000 and 001). Baseline from the earlier Nov 29 to 30 runs: production + proxy v1 got 48 of 48 on these three marathons and 20 of 20 single tasks.
 
-| Condition | Harness | A 000 | B 000 | B 001 | Marathons total | 20 single tasks |
-|---|---|---|---|---|---|---|
-| `codex+proxy` | lab | 15 | crashed | crashed | 15 of 16 finished, 2 crashes | 7 of 7 finished correct, 2 crashed, rest not run |
-| `codex+schemahint` | lab | 15 | 14 | 15 | **44 of 48**, 0 crashes | **19 of 20**, 0 crashes |
-| `codex+schemahint+proxy` | lab | 16 | stopped by us | | 16 of 16 (one run) | dropped |
-| `codex-shipped+proxy+ledger` (fixes 1, 4) | production | 13 | 11 | 16 | **40 of 48** | **20 of 20** |
-| `codex-shipped+proxy2-full` (fixes 2, 3, 5) | production | 16 | 14 | paused | 30 of 32 so far | paused |
-| `codex-shipped+proxy2-full+ledger` (fixes 1 to 5) | production | | | | queued | queued |
-| `codex-shipped+proxy+findable+ledger2` | production | 14 | 16 | 16 | **46 of 48** | **20 of 20** |
-| `codex-shipped+proxy3` (concept search, branch `search-v3`) | production | 16 | 15 | 16 | 47 of 48 | 20 of 20 |
-| `codex-shipped+proxy3p` (concept search + patient labels, branch `all-v3`) | production | 16 | 16 | 16 | **48 of 48** | **20 of 20** |
-| `codex-shipped+proxy3p+findable+ledger2` (branch `all-v3`) | production | 15 | 16 | 16 | 47 of 48 | 20 of 20 |
+| Condition | A 000 | B 000 | B 001 | Marathons total | 20 single tasks |
+|---|---|---|---|---|---|
+| `codex-shipped+proxy+ledger` (fixes 1, 4) | 13 | 11 | 16 | **40 of 48** | **20 of 20** |
+| `codex-shipped+proxy2-full` (fixes 2, 3, 5) | 16 | 14 | paused | 30 of 32 so far | paused |
+| `codex-shipped+proxy2-full+ledger` (fixes 1 to 5) | | | | queued | queued |
+| `codex-shipped+proxy+findable+ledger2` | 14 | 16 | 16 | **46 of 48** | **20 of 20** |
+| `codex-shipped+proxy3` (concept search, branch `search-v3`) | 16 | 15 | 16 | 47 of 48 | 20 of 20 |
+| `codex-shipped+proxy3p` (concept search + patient labels, branch `all-v3`) | 16 | 16 | 16 | **48 of 48** | **20 of 20** |
+| `codex-shipped+proxy3p+findable+ledger2` (branch `all-v3`) | 15 | 16 | 16 | 47 of 48 | 20 of 20 |
 
 What the misses were:
 
-- Lab alone with the hint: all 5 misses (4 in marathons, 1 in single tasks) were the buried allergy, even though the lab's harness saves every tool result to a file. The proxy run on the same harness (set A) made no miss.
 - Log only, 8 missed subtasks: 2 buried allergy (B 000, tasks 7 and 11, 4 patients), 3 session notes (two appointment notes in B 000, one skip-patient note in A 000), 2 appointment date slips, and 1 extra medication hold Codex said it had dropped. The log itself was barely used (0, 4, and 18 calls per marathon, never before an order); see the next section for what went wrong.
 - Search only: both B 000 misses were the same session note (book diabetes follow-ups as annual wellness visits). The note survived all 3 compactions, so Codex had it and did not apply it.
 
-These are small samples. By marathon, log only is 1 of 3 perfect against the baseline's 3 of 3 (p = 0.4), and 5 of its 8 misses are in one marathon. The 48 of 48 baseline came from another machine on an earlier day.
+These are small samples. By marathon, log only is 1 of 3 perfect against the baseline's 3 of 3 (p = 0.4), and 5 of its 8 misses are in one marathon. The 48 of 48 baseline came from an earlier day.
 
 ## Tool discovery after compaction
 
@@ -91,7 +79,6 @@ With patient labels, search only (`codex-shipped+proxy3p`) got 48 of 48 and 20 o
 ## Reproduce
 
 ```
-git checkout proxy-v2-all
 python -m pytest
 python -m ehr.search_eval
 python -m ehr.ledger_demo

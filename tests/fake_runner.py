@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A stand-in for `ours run` used in tests: starts the configured MCP server, lets the
+"""A stand-in for the Codex runner (see headtohead/run.py) used in tests: starts the configured MCP server, lets the
 oracle solve the task through it, and writes a run folder like the real runner."""
 
 import argparse

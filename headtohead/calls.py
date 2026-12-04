@@ -5,14 +5,14 @@ subtask (tasks end at each finish call) with the calls that matter for the
 proxy and the ledger: get_encounters, search_output, read_output,
 list_my_actions, writes, and whether the subtask was correct.
 
-If the run folder from `ours` is still on disk, it also reads the Codex rollout
+If the runner's run folder is still on disk, it also reads the Codex rollout
 and lists, in order, each compaction, each lookup of the tool list (production
 Codex treats MCP tools as deferred, so it filters ALL_TOOLS to find them, and
 must do so again after a compaction), whether that lookup returned
 search_output and list_my_actions, and each script that called search_output or
 list_my_actions. Read-only; it never copies run folders.
 
-With --lookups, it instead takes `ours` run folders, extracts every ALL_TOOLS
+With --lookups, it instead takes runner run folders, extracts every ALL_TOOLS
 lookup production Codex made (the JavaScript filter it ran), rebuilds the tool
 list as Codex saw it (name mcp__ehr__TOOL; description plus the "exec tool
 declaration" Codex appends) from the run's own server flags and task file, and
@@ -23,7 +23,7 @@ prediction against what the lookup actually returned in the rollout.
 Usage:
     python -m headtohead.calls runs/ledger_l4_long16 runs/search_l4_long16
     python -m headtohead.calls runs/ledger_l4_long16 --no-rollout
-    python -m headtohead.calls --lookups ~/ours-work/runs/*codex-shipped*
+    python -m headtohead.calls --lookups ~/codex-runs/*codex-shipped*
 """
 
 from __future__ import annotations
@@ -267,7 +267,7 @@ def rollout_lookups(run_dir: Path) -> list[dict]:
 
 
 def run_server(run_dir: Path) -> tuple[Path, list[str]] | None:
-    """Task file and ehr.mcp_server flags of an `ours` run, from its Codex config."""
+    """Task file and ehr.mcp_server flags of a runner run, from its Codex config."""
     cfg = run_dir / "harness" / "codex_home" / "config.toml"
     if not cfg.exists():
         return None
@@ -378,7 +378,7 @@ def main() -> None:
     ap.add_argument("folders", nargs="+")
     ap.add_argument("--no-rollout", action="store_true", help="skip the Codex rollouts")
     ap.add_argument("--lookups", action="store_true",
-                    help="folders are `ours` run folders: apply each Codex tool lookup with and without --proxy-findable")
+                    help="folders are runner run folders: apply each Codex tool lookup with and without --proxy-findable")
     ap.add_argument("--task", default=None, help="with --lookups: task file to use if the run's has moved")
     args = ap.parse_args()
     if args.lookups:

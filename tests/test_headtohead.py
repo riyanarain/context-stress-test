@@ -11,7 +11,7 @@ from ehr.mcp_server import serve
 from headtohead.run import job_id, report, run_one, usage_from_run_json
 from tests.test_ehr import fake_pool
 
-FAKE_OURS = str(Path(__file__).with_name("fake_ours.py"))
+FAKE_RUNNER = str(Path(__file__).with_name("fake_runner.py"))
 
 
 def make_task(tmp_path, family="update", level=2):
@@ -45,12 +45,12 @@ def test_mcp_server_protocol_in_process(tmp_path):
 
 
 def args_for(tmp_path):
-    return SimpleNamespace(ours_bin=FAKE_OURS, model="m", lane="subscription", reasoning_effort=None,
+    return SimpleNamespace(runner_bin=FAKE_RUNNER, model="m", lane="subscription", reasoning_effort=None,
                            model_info_dir=None, borrow_model_info=None, wall_clock_s=60,
-                           runs_root=str(tmp_path / "ours_runs"), python=sys.executable)
+                           runs_root=str(tmp_path / "runner_runs"), python=sys.executable)
 
 
-def test_run_one_end_to_end_with_fake_ours(tmp_path):
+def test_run_one_end_to_end_with_fake_runner(tmp_path):
     p, t = make_task(tmp_path)
     out = tmp_path / "out"
     r = run_one(args_for(tmp_path), p, t, "codex-shipped", 16000, out)
@@ -114,18 +114,6 @@ def test_verify_variant_adds_checklist_and_keeps_harness(tmp_path):
     assert "+" not in cmd[cmd.index("--task") + 1]
     r = run_one(args_for(tmp_path), p, t, "codex-shipped+verify", 48000, tmp_path / "out")
     assert r["harness"] == "codex-shipped+verify" and r["status"] == "completed" and r["exact"] == 1.0
-
-
-def test_schemahint_stacks_with_proxy_on_lab_harness(tmp_path):
-    from headtohead.run import build_command, server_args
-
-    _, t = make_task(tmp_path)
-    cmd = build_command(args_for(tmp_path), t, "codex+schemahint+proxy", 48000, tmp_path / "m.json")
-    assert cmd[cmd.index("--harness") + 1] == "codex"
-    prompt = cmd[cmd.index("--prompt") + 1]
-    assert 'Never give a list of types' in prompt and "Before you call finish" not in prompt
-    assert server_args("codex+schemahint+proxy") == ["--proxy-budget", "8000"]
-    assert server_args("codex+schemahint") == []
 
 
 def test_server_resumes_after_restart(tmp_path):

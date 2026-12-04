@@ -4,7 +4,7 @@ Work from Dec 1, branch `ledger-v2` (from `proxy-v2-all`). The diagnosis and the
 
 ## Summary
 
-- `codex-shipped+proxy+ledger` (gpt-6-luna, 48K) got 40 of 48 marathon subtasks (13, 11 and 16 of 16) and 20 of 20 single tasks. The proxy alone got 48 of 48 and 20 of 20 in Riya's earlier runs.
+- `codex-shipped+proxy+ledger` (gpt-6-luna, 48K) got 40 of 48 marathon subtasks (13, 11 and 16 of 16) and 20 of 20 single tasks. The proxy alone got 48 of 48 and 20 of 20 in the earlier Nov 29 to 30 runs.
 - The ledger tool itself barely mattered: Codex called `list_my_actions` 0, 4 and 18 times in the three marathons and never in the 20 single tasks. It never called it in a distance task, never before an order, and never read the evidence links to decide anything. None of the 8 misses involved a `list_my_actions` result.
 - Half of the misses (4 of 8 patients' orders, in 2 subtasks of one marathon) came from Codex not searching the stored chart after a compaction. In production Codex the MCP tools are deferred: their descriptions are not in the prompt, and Codex finds them by filtering a tool list. After a compaction that lookup is gone from its context, and in this run it looked tools up again with narrow filters that never returned `search_output`. In all 21 distance tasks across five production marathons on Dec 1, Codex searched exactly when its latest tool lookup had returned `search_output`.
 - The other misses are ordinary slips seen in other conditions too or unrelated to the ledger: the same two appointment-note misses as `proxy2-full` on the same marathon file, two near-miss date errors, one ignored skip-patient note, and one hold the agent itself said it had dropped.
@@ -22,8 +22,7 @@ Work from Dec 1, branch `ledger-v2` (from `proxy-v2-all`). The diagnosis and the
 | `ledger_l4_long` | same | 13 of 16 (276 calls) |
 | `ledger_l4_long16` | same | 11 of 16 (266 calls) and 16 of 16 (289 calls) |
 | `search_l4_long`, `search_l4_long16` | production + proxy2-full (same day) | 16 of 16, 14 of 16, one unfinished |
-| `h2h_l4_long`, `h2h_l4_long16` | lab harness + proxy v1 (same day) | 15 of 16, two crashes |
-| Riya's runs (logs not on this machine) | production + proxy v1 | 48 of 48, 20 of 20 |
+| Nov 29 to 30 runs (logs not kept) | production + proxy v1 | 48 of 48, 20 of 20 |
 
 Sources: each job's `ehr_state.json` (every tool call with its arguments) and each run's Codex rollout (`harness/codex_home/sessions/.../rollout*.jsonl`, with the scripts Codex ran, their outputs, and compactions). The ledger runs used the same server code as this branch's base (the other checkout only had uncommitted additions to the proxy's search methods, not used by these conditions). Replaying each logged call sequence through this branch's server with the original flags reproduces the logged actions and gives byte-identical results and ledger state.
 
@@ -67,9 +66,9 @@ The sequence in the 11 of 16 run (rollout line numbers):
 
 Each preview Codex saw in task 7 still ended with the proxy's note, for example `[Output stored as OUT-7: 1845 lines, about 28,224 tokens. Only lines 0 to 77 are shown. Use search_output with handle OUT-7 to find specific text, or read_output to read a range of lines.]`. Codex read past it five times. `search_output`'s description ("Search a stored tool output for lines containing some text...") contains none of the words in its filter, while `list_my_actions`' description ("...holds, orders, appointments... that patient...") does, which is why the ledger showed up in that narrow lookup and the search tool did not. The ledger did not displace the search tool; the filter would have missed it either way.
 
-Across the production marathons from Dec 1 (three ledger, two finished `proxy2-full`, and the first four tasks of an unfinished one), Codex searched in a distance task exactly when its most recent tool lookup had returned `search_output`: 19 of 19 such tasks searched, and the 2 tasks where it had not (both in this run) did not. After each of the other 15 compactions in these runs, Codex made a lookup that returned `search_output` before the next distance task (or there was no later distance task), and search continued. The lab's harness behaved differently: in `h2h_l4_long` it searched in tasks 11 and 15 after lookups that missed `search_output`, following the note.
+Across the production marathons from Dec 1 (three ledger, two finished `proxy2-full`, and the first four tasks of an unfinished one), Codex searched in a distance task exactly when its most recent tool lookup had returned `search_output`: 19 of 19 such tasks searched, and the 2 tasks where it had not (both in this run) did not. After each of the other 15 compactions in these runs, Codex made a lookup that returned `search_output` before the next distance task (or there was no later distance task), and search continued.
 
-What this shows: the misses happened after a compaction, in a stretch where the search tool was not in Codex's recent context, and the note in the result alone did not make it search. What is a guess: that the narrow lookup caused the skip (rather than both coming from the same post-compaction state), and that this is more likely with the ledger on. Riya's proxy runs searched 25, 44 and 27 times per 16-task marathon, and their logs are not here, so we cannot check whether her Codex build also deferred MCP tools.
+What this shows: the misses happened after a compaction, in a stretch where the search tool was not in Codex's recent context, and the note in the result alone did not make it search. What is a guess: that the narrow lookup caused the skip (rather than both coming from the same post-compaction state), and that this is more likely with the ledger on. The earlier proxy runs searched 25, 44 and 27 times per 16-task marathon, and their logs were not kept, so we cannot check whether that Codex build also deferred MCP tools.
 
 ### 3. The other misses are not ledger effects
 
@@ -151,7 +150,7 @@ None of the options addresses the date slips, the skip-patient note, or the appo
 
 ## Recommendation
 
-1. A same-day control: `codex-shipped+proxy`, three 16-task marathons. Riya's 48 of 48 came from another machine on an earlier day, and without a same-day control no ledger comparison means much.
+1. A same-day control: `codex-shipped+proxy`, three 16-task marathons. The 48 of 48 came from an earlier day, and without a same-day control no ledger comparison means much.
 2. `codex-shipped+proxy+ledger-gap`, three 16-task marathons. It targets the most costly miss we saw (4 of 8), fires rarely when the agent behaves, and its effect is easy to read in the logs (did Codex search after a note?). Report it as a process nudge, not as context management.
 3. `codex-shipped+proxy+ledger2` (push and finish, no nudge), to test pushed records without the nudge. If it helps, it does so through the finish record most of the time.
 
@@ -171,7 +170,7 @@ Added after the ledger options, for the mechanism in diagnosis 2. Server flag `-
 
 Conditions: `codex-shipped+proxy+findable`, `codex-shipped+proxy+findable+ledger2`, `codex-shipped+proxy+findable+ledger-gap` (and any other proxy or ledger stack). `findable` alone is rejected, since it would change nothing.
 
-Offline check. `python -m headtohead.calls --lookups ~/ours-work/runs/*codex-shipped*` takes every `ALL_TOOLS` filter Codex ran in the Dec 1 production rollouts (26 run folders, read only), rebuilds the tool list as Codex saw it (name `mcp__ehr__TOOL`, description plus the "exec tool declaration" Codex appends) from each run's own server flags and task file, and applies each filter with and without the flag.
+Offline check. `python -m headtohead.calls --lookups ~/codex-runs/*codex-shipped*` takes every `ALL_TOOLS` filter Codex ran in the Dec 1 production rollouts (26 run folders, read only), rebuilds the tool list as Codex saw it (name `mcp__ehr__TOOL`, description plus the "exec tool declaration" Codex appends) from each run's own server flags and task file, and applies each filter with and without the flag.
 
 | | Lookups returning `search_output` |
 |---|---|
@@ -183,7 +182,7 @@ The 3 lookups it fixes are exactly the narrow post-compaction lookups in the 11 
 
 This is a prediction about lookups, not about behavior: whether Codex then searches is what a run would show. Cheapest test: `codex-shipped+proxy+findable` against a same-day `codex-shipped+proxy`, three 16-task marathons each, then `python -m headtohead.calls --lookups` and the per-task search counts on the new runs.
 
-Identity check: replaying every logged job on this machine (45 jobs across the h2h, labhint, ledger and search sets) through the code before and after this change, with the original flags, gives identical `tools/list`, results and state files in all of them (with a fixed `PYTHONHASHSEED`: proxy v2 with bm25 and synonyms gives slightly different results under different hash seeds, before and after this change alike). Tests: `tests/test_findable.py`.
+Identity check: replaying every logged job (45 jobs across the h2h, ledger and search sets) through the code before and after this change, with the original flags, gives identical `tools/list`, results and state files in all of them (with a fixed `PYTHONHASHSEED`: proxy v2 with bm25 and synonyms gives slightly different results under different hash seeds, before and after this change alike). Tests: `tests/test_findable.py`.
 
 ## Runs with `findable` and `ledger2`
 
@@ -210,7 +209,7 @@ The two misses that remain are not lost information:
 - `ehr_l4_long` task 15 (distance): Codex searched, then swapped two patients' orders: amoxicillin went to P0312, who has the allergy, and azithromycin to P0081. The allergy was found; the decision attached it to the wrong patient.
 - `ehr_l4_long` task 10 (distractor): the diabetes follow-up session note, booked as a diabetes follow-up instead of an annual wellness visit. Every production condition missed this note at least once on Dec 1.
 
-Reading: across the three marathons, the failures moved from "the agent could not find the information" to decision and instruction-following errors. With one run per marathon this condition got 46 of 48 and 20 of 20, against 40 of 48 and 20 of 20 for the plain log and 48 of 48 and 20 of 20 for proxy v1 in Riya's earlier runs. It combines two changes, so it cannot separate `findable` from `ledger2`, and there is no same-day proxy v1 control, so the safe claim is that it matches proxy v1 and removes the plain log's drop. It is consistent with the diagnosis above: once the search tool stays findable after compaction, the buried-allergy misses stop.
+Reading: across the three marathons, the failures moved from "the agent could not find the information" to decision and instruction-following errors. With one run per marathon this condition got 46 of 48 and 20 of 20, against 40 of 48 and 20 of 20 for the plain log and 48 of 48 and 20 of 20 for proxy v1 in the earlier Nov 29 to 30 runs. It combines two changes, so it cannot separate `findable` from `ledger2`, and there is no same-day proxy v1 control, so the safe claim is that it matches proxy v1 and removes the plain log's drop. It is consistent with the diagnosis above: once the search tool stays findable after compaction, the buried-allergy misses stop.
 
 ## Risks and limits
 
@@ -224,5 +223,5 @@ Reading: across the three marathons, the failures moved from "the agent could no
 ## Next steps
 
 - Run `findable` and `ledger2` separately, on all three marathons, against a same-day proxy control. The rerun combined them.
-- Check whether Riya's Codex build also defers MCP tools (`ALL_TOOLS` lookups in her rollouts). If not, the 48 of 48 baseline is not comparable.
+- Check whether the Codex build used in the Nov 29 to 30 runs also defers MCP tools (`ALL_TOOLS` lookups in its rollouts). If not, the 48 of 48 baseline is not comparable.
 - Arm each marathon task's inbox events at that task's first inbox read, not the session's, so later amendments arrive as intended.

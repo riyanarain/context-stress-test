@@ -1,77 +1,95 @@
 # context-stress-test
 
-CS 224V project by Brooke Ballhaus and Riya Narain. Mentor: Vidhyakshaya Kannan.
+Stress tests for how coding agents handle very long tool outputs on healthcare tasks. Riya Narain and Brooke Ballhaus, Stanford CS 224V, Fall 2026.
 
-Agents can only use what is in their context, and context management policies such as truncation, summarization, and compaction each lose information in different ways. We ask how much of production Codex's failure on long-horizon healthcare work comes from lost context, and whether the lab's context management release or a simple prompt fix helps.
+Agents can only use what is in their context. Production coding agents such as Codex cut long tool results to fit, and a cut result can hide the one fact a clinical decision depends on. We ask how much of Codex's failure on long-horizon healthcare work comes from lost context, and whether managing context at the tool layer fixes it.
 
-See [AGENTS.md](AGENTS.md) for setup, commands, and repo details.
+## What is in this repo
 
-## Findings so far
+- **An analysis of public CHI-Bench trials** (`chibench/`, `reports/codex_failures.md`). CHI-Bench is a benchmark of long, policy-heavy healthcare workflows. We audit 250 public production-Codex trials.
+- **An agentic mock EHR** (`ehr/`). A synthetic electronic health record served to an agent over the Model Context Protocol (MCP), with task families whose difficulty we control, long charts that force truncation, and multi-task "marathon" sessions. Agents are graded on the final state of the record. All patients are synthetic ([Synthea](https://github.com/synthetichealth/synthea)).
+- **A lossless output proxy** (`ehr/output_proxy.py`). The tool server stores every long result in full and gives the agent search tools to read it back, so nothing is silently dropped.
+- **Experiment drivers and reports** (`headtohead/`, `reports/`).
 
-All results in one place: [reports/results_overall.md](reports/results_overall.md).
+## Main results
 
-1. **Where production Codex breaks on CHI-Bench** ([reports/codex_failures.md](reports/codex_failures.md)). Across 250 public leaderboard trials, production Codex passed 22%. Failures fall into six categories, led by wrong decisions and unfinished workflows. Codex truncated tool outputs in 224 of 250 trials and never went back to 45% of what it cut, and within the same task, trials with truncated clinical evidence passed 29 points less often.
-2. **Controlled head-to-head runs** ([reports/headtohead_results.md](reports/headtohead_results.md)). On our agentic EHR, production Codex solved single tasks, 8-task marathons, and marathons with session notes perfectly, and it paged back after truncation whenever the tools allowed. It failed only when a needed fact sat in a truncated output with no way back (ordering amoxicillin for patients with a buried penicillin allergy). The lab's release never made a wrong decision when it finished but crashed in several runs. Our verify-before-finishing prompt cost up to 2x the tool calls with an inconsistent effect. A lossless output proxy (long tool results stored on the server, with tools to search and read them back) was the only condition with no errors: 20 of 20 level-4 tasks and 48 of 48 tasks across three 16-task marathons (production Codex: 42 of 48), at the same cost as production.
-3. **How much the proxy could fix on CHI-Bench** ([reports/chibench_proxy_bound.md](reports/chibench_proxy_bound.md)). 59% of production Codex's failed trials had evidence or policy output truncated and never accessed again, so the proxy could address at most about 55% of failures. Using the within-task pass-rate gap, the realistic estimate is about 10% of failures (pass rate from 22% to about 30%).
-4. **Conclusion so far.** Lost context explains some failures, mostly when information cannot be re-accessed, and fixing it at the tool layer works better than prompting, but not the bulk of CHI-Bench failures, which look like domain reasoning and process errors.
-5. **In progress: proxy v2 and Dec 1 runs** ([reports/proxy_v2.md](reports/proxy_v2.md), branch `proxy-v2-all`). Five additions behind server flags: store every result, search across all outputs, smarter search (ranked, synonyms), an automatic action log, and evidence links. On production Codex, the action log alone got 40 of 48 marathon subtasks and 20 of 20 single tasks; search alone got 30 of 32 so far. The lab harness crashes trace to one bug in its data-structure check; with a one-line schema hint, the lab release finished every marathon (44 of 48, all misses the buried allergy). The production allergy misses trace to tool discovery: after compaction, Codex re-finds tools by keyword and can lose the search tool. With tool descriptions that match those keywords plus a pushed action log (`findable+ledger2`), production Codex got 46 of 48 marathon subtasks and 20 of 20 single tasks, against 40 of 48 for the plain log. The best condition was proxy v3 concept search with patient labels (`proxy3p`, branch `all-v3`): 48 of 48 and 20 of 20, matching proxy v1 on the same day.
+All results are in [reports/results_overall.md](reports/results_overall.md). In short:
 
-6. **In progress: proxy v3 search and comparison tasks** ([reports/search_v3.md](reports/search_v3.md), branch `search-v3`). A new search method matches drug classes both ways, says so when nothing mentions the named drug, collapses repeated notes, and flags possible negations. On held-out wordings written by an agent that never saw the code, it found a buried penicillin allergy in 94% of chart searches (bm25 with synonyms: 53%, literal: 4%) and every allergy in a replay of 486 real Codex searches. New `wording` and `safety` tasks (varied allergy wordings; an unsafe prescription whose reason the instructions never name) are built for the three-way comparison with the lab's release. First quick runs (21, gpt-6-luna): production + proxy3 caught 17 of 17 buried allergies in varied wording against 9 of 17 for the lab's release (with a schema hint), solved all 16 marathon subtasks against 13, and was close on unmentioned facts (21 of 24 decisions against 20). Small samples; the full run is still to do.
+| | Production Codex | + verify prompt | + output proxy |
+|---|---|---|---|
+| 20 level-4 single tasks (gpt-6-luna) | 19 | 17 | **20** |
+| Three 16-task marathons, 48 subtasks | 42 | 45 | **48** |
+| Same marathons, second model (gpt-5.6-terra) | 48 | 48 | 48, 19% faster |
 
-## Testbeds and tools
+- Across 250 public CHI-Bench trials, production Codex passed 22%. It truncated tool output in 224 of them and never went back to 45% of what it cut. Within a task, trials with truncated clinical evidence passed 29 points less often.
+- We estimate that lost context explains a real but minority share of those failures: at most about 55%, and realistically about 10%.
+- On our mock EHR, production Codex misses a penicillin allergy that sits in the middle of a truncated chart. The proxy removes those misses without extra cost. A prompt that asks the agent to verify its work does not.
+- A fix only helps if the agent can still find it after context compaction, and search has to match reworded facts (on held-out wordings, concept search found the buried allergy in 94% of charts, literal search in 4%).
+- The remaining misses are judgment errors on instructions that were still in context.
 
-- `chibench/`: CHI-Bench setup and run configs, a trace audit for any CHI-Bench trial folder, and the production Codex failure analysis. Running CHI-Bench itself needs Anthropic and OpenAI API keys, which this project did not have; the analysis uses the public leaderboard traces.
-- `ehr/` and `headtohead/`: an agentic mock EHR served over MCP, task families with controlled difficulty (up to long charts without paging), CHI-Bench-style marathons with session notes, and a runner that drives the lab's Codex release on it.
+Each condition ran once per task, so differences of one or two subtasks are within noise.
 
-## The agentic mock EHR
+## Demo
 
-An electronic health record system built on Synthea synthetic patients (no real patient data). The agent works through tools: reading labs, medications, encounters, allergies, and a clinician inbox, and holding or ordering medications, scheduling appointments, messaging clinicians, and cancelling earlier actions. It is graded on the final state of the system.
-
-Four task families each vary one difficulty factor at three levels, with the environment size held about constant (8 patients, about 55K to 75K tokens):
-
-| Family | Difficulty factor | Hard level |
-|---|---|---|
-| update | Facts that change over time | Earlier potassium values contradict the latest, and new results arrive mid-task |
-| distractor | Similar distractors | Near-miss A1c values and visit dates right at the thresholds |
-| distance | Where a needed fact sits | Penicillin allergy only in a clinician note 8 to 15 years back |
-| interleave | Interleaved goals | Amendments to earlier inbox requests arrive mid-task |
-
-Scripted strategies with one known weakness each confirm the knobs work. Each strategy is fully correct at level 0 and fails at the level that targets its weakness (`python -m ehr.difficulty_check`):
-
-| Family | Strategy | L0 | L1 | L2 |
-|---|---|---|---|---|
-| update | uses the earliest value | 1.00 | 0.00 | 0.00 |
-| update | never rechecks after acting | 1.00 | 1.00 | 0.00 |
-| distractor | off-by-one thresholds | 1.00 | 1.00 | 0.00 |
-| distance | reads only the first 3000 characters | 1.00 | 1.00 | 0.40 |
-| interleave | ignores amendments | 1.00 | 0.00 | 0.00 |
-| interleave | reads the inbox once | 1.00 | 1.00 | 0.00 |
-
-## Context policies compared
-
-- full: keep the whole history
-- truncate: cap each tool output, keeping head and tail
-- summary: replace older turns with a model-written summary when the history passes a token budget
-- planned: production Codex compaction and the lab's context-management release, if feasible
-
-## Quick start
+These commands need only Python 3 (we use 3.12). No API keys, data downloads or network access.
 
 ```
 pip install -r requirements.txt
-bash testbeds/biomedical/download.sh
-python -m ehr.generate
-python -m agents.run --client oracle --out runs/oracle-check     # no API key needed
-cp .env.example .env                                            # add LLM_API_KEY, LLM_MODEL
-python -m agents.run --levels 0 2 --limit 1 --out runs/pilot
-python -m agents.report runs/pilot
+python -m ehr.demo
 ```
 
-## Earlier testbeds
-
-`testbeds/legal` (CUAD contracts) and `testbeds/biomedical` (Synthea charts) are retrieval-style question answering over document collections, built in week 6. They are not agentic, so they are no longer the main testbed, but the Synthea download script is reused. Related benchmark: LOCA-bench (https://github.com/hkust-nlp/LOCA-bench).
-
-## Tests
+`ehr.demo` runs a scripted agent on a synthetic chart through the real MCP server, twice. In the first run a simulated harness truncates long tool results, as production Codex does. In the second the output proxy stores them and the agent searches. Both runs are graded on the final record:
 
 ```
-python -m pytest
+== Harness truncates long results (simulated)
+  allergic patients caught: 0 of 3
+  patients ordered correctly: 5 of 8   (task graded exact match: no; 26 tool calls)
+
+== Lossless output proxy + search
+  allergic patients caught: 3 of 3
+  patients ordered correctly: 8 of 8   (task graded exact match: yes; 34 tool calls)
 ```
+
+The agent is a fixed script, not a language model, so this shows the mechanism, not the measured results. Add `--verbose` to see every tool call.
+
+More offline checks:
+
+```
+python -m ehr.ledger_demo     # an action log (list_my_actions) through the MCP server
+python -m ehr.search_eval     # how well each proxy search method finds a buried, reworded allergy
+python -m pytest              # 150+ tests, all without data or keys
+```
+
+## Reproducing the experiments
+
+1. **Generate the tasks.** This downloads about 60 MB of Synthea sample data.
+   ```
+   bash testbeds/biomedical/download.sh
+   python -m ehr.generate --families distance --levels 4 --out data/ehr_l4
+   python -m ehr.marathon --levels 4 --out data/ehr_l4_long
+   python -m ehr.difficulty_check          # scripted strategies confirm each difficulty knob works
+   ```
+2. **Run an agent.** There are two options.
+   - *Any OpenAI-compatible model* through our own loop and context policies (full, truncate, summary). Put `LLM_API_KEY` and `LLM_MODEL` in `.env` (see `.env.example`), then `python -m agents.run --levels 0 2 --limit 1 --out runs/pilot` and `python -m agents.report runs/pilot`.
+   - *Codex* through a runner command you supply (`python -m headtohead.run --runner-bin ...`). The runner's command-line contract is in the docstring of `headtohead/run.py`, and `tests/fake_runner.py` is a working stand-in. The runner we used for the reported Codex results is not included, so those runs cannot be repeated from this repo alone. Everything else here can.
+3. **Analyze.** `python -m headtohead.run --report runs/h2h_l4`, `python -m headtohead.breakdown ...`. See [AGENTS.md](AGENTS.md) for every command and flag.
+
+The CHI-Bench analysis needs no keys: `bash chibench/fetch_public_traces.sh` downloads the public leaderboard (about 350 MB) and audits it. Running CHI-Bench itself needs Docker, access to its gated handbook, and Anthropic and OpenAI API keys; see `chibench/setup.sh`.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `ehr/` | Mock EHR, task families, grading, MCP server, output proxy and search, action log, task builders, demos |
+| `headtohead/` | Driver for Codex runs, miss breakdowns, compaction and tool-lookup analysis |
+| `agents/` | A simple agent loop with context policies, for any OpenAI-compatible model |
+| `chibench/` | CHI-Bench setup, run configs, and the public-trace audit |
+| `reports/` | Write-ups and result tables (start with `results_overall.md`) |
+| `tests/` | pytest suite |
+| `testbeds/`, `core/` | Earlier retrieval-style testbeds (CUAD contracts, Synthea QA), kept for reference |
+
+## Notes
+
+- All patient data is synthetic. Do not add real patient data.
+- Run folders (`runs/`) and generated data (`data/`) are not committed.
+- Related work: [CHI-Bench](https://arxiv.org/abs/2605.16679), [LOCA-bench](https://github.com/hkust-nlp/LOCA-bench).

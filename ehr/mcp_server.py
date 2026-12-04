@@ -1,4 +1,4 @@
-"""The mock EHR as a stdio MCP server, so any MCP-capable agent (Codex, ours) can use it.
+"""The mock EHR as a stdio MCP server, so any MCP-capable agent (for example Codex) can use it.
 
 No dependencies: it speaks MCP's JSON-RPC over newline-delimited stdin/stdout.
 After every tool call it writes the environment's state to --state, so the run

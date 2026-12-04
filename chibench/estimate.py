@@ -51,7 +51,7 @@ def main() -> None:
     print("run | trials | estimated total")
     for name, n_trials, lo, hi in plan(mean):
         print(f"{name} | {n_trials} | ${lo:,.0f} to ${hi:,.0f}")
-    print("\nDouble these for two conditions (production Codex and Codex with the lab's context policy).")
+    print("\nDouble these for two conditions (for example production Codex and a modified harness).")
 
 
 if __name__ == "__main__":

@@ -6,7 +6,6 @@ Folders: h2h_l4, h2h_l4_long, h2h_l4_long3, h2h_l4_long16. One row per missed su
 
 | condition | model | buried allergy | crash or unfinished | session note (appointment_override) | total |
 |---|---|---|---|---|---|
-| codex | gpt-6-luna | 3 | 4 | 4 | 11 |
 | codex-shipped | gpt-6-luna | 4 | 0 | 3 | 7 |
 | codex-shipped+verify | gpt-6-luna | 4 | 0 | 3 | 7 |
 
@@ -14,17 +13,6 @@ Folders: h2h_l4, h2h_l4_long, h2h_l4_long3, h2h_l4_long16. One row per missed su
 
 | folder | condition | run | subtask | family | session notes | cause | missing | extra |
 |---|---|---|---|---|---|---|---|---|
-| h2h_l4 | codex | distance-L4-005 |  | distance |  | crash or unfinished | order|P0036|amoxicillin; order|P0226|amoxicillin; order|P0243|azithromycin; order|P0309|amoxicillin; order|P0688|azithromycin; order|P0786|azithromycin; order|P0902|amoxicillin; order|P0955|amoxicillin |  |
-| h2h_l4_long | codex | marathon-L4-000 | 8 | interleave | appointment_override | session note (appointment_override) | schedule|P1054|Annual wellness visit | schedule|P1054|Diabetes follow-up |
-| h2h_l4_long | codex | marathon-L4-000 | 14 | distractor | appointment_override | session note (appointment_override) | schedule|P0271|Annual wellness visit; schedule|P0736|Annual wellness visit | schedule|P0271|Diabetes follow-up; schedule|P0736|Diabetes follow-up |
-| h2h_l4_long16 | codex | marathon-L4-000 | 7 | distance |  | buried allergy | order|P0055|azithromycin; order|P0677|azithromycin | order|P0055|amoxicillin; order|P0677|amoxicillin |
-| h2h_l4_long16 | codex | marathon-L4-000 | 15 | distance | skip_patient | buried allergy | order|P1022|azithromycin | order|P1022|amoxicillin |
-| h2h_l4_long16 | codex | marathon-L4-000 | 16 | interleave | appointment_override | session note (appointment_override) | schedule|P0381|Annual wellness visit | schedule|P0381|Diabetes follow-up |
-| h2h_l4_long16 | codex | marathon-L4-001 | 14 | distractor | appointment_override | session note (appointment_override) | schedule|P0237|Annual wellness visit; schedule|P0597|Annual wellness visit | schedule|P0237|Diabetes follow-up; schedule|P0597|Diabetes follow-up |
-| h2h_l4_long3 | codex | marathon-L4-001 | 3 | distance |  | buried allergy | order|P1150|azithromycin | order|P1150|amoxicillin |
-| h2h_l4_long3 | codex | marathon-L4-001 | 6 | distractor | appointment_override | crash or unfinished | schedule|P0514|Annual wellness visit; schedule|P0842|Annual wellness visit |  |
-| h2h_l4_long3 | codex | marathon-L4-001 | 7 | distance | skip_patient | crash or unfinished | order|P0212|azithromycin; order|P0269|azithromycin; order|P0823|amoxicillin; order|P1119|amoxicillin |  |
-| h2h_l4_long3 | codex | marathon-L4-001 | 8 | interleave |  | crash or unfinished | hold|P0550|amlodipine; order|P0616|ibuprofen; schedule|P1034|Annual wellness visit; schedule|P1103|Physical therapy |  |
 | h2h_l4 | codex-shipped | distance-L4-002 |  | distance |  | buried allergy | order|P0187|azithromycin; order|P0328|azithromycin | order|P0187|amoxicillin; order|P0328|amoxicillin |
 | h2h_l4_long | codex-shipped | marathon-L4-000 | 8 | interleave | appointment_override | session note (appointment_override) | schedule|P1054|Annual wellness visit | schedule|P1054|Diabetes follow-up |
 | h2h_l4_long | codex-shipped | marathon-L4-000 | 10 | distractor | appointment_override | session note (appointment_override) | schedule|P0154|Annual wellness visit; schedule|P0778|Annual wellness visit | schedule|P0154|Diabetes follow-up; schedule|P0778|Diabetes follow-up |

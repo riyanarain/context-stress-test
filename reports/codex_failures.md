@@ -39,24 +39,24 @@ This is correlational: different Codex models are mixed together, and only one t
 
 | Fix | What it does | Targets |
 |---|---|---|
-| A. Keep every tool output in full, outside the prompt | Store the full output and show the model a bounded view plus a pointer, so nothing is silently lost (the lab's lossless approach) | 1, 3, 4 |
+| A. Keep every tool output in full, outside the prompt | Store the full output and show the model a bounded view plus a pointer, so nothing is silently lost | 1, 3, 4 |
 | B. Recover after truncation | When an output is cut, require a targeted follow-up (search or page through the stored output) before acting on that source | 1, 3 |
 | C. Check actions against system state before finishing | Keep a list of required steps, and confirm each one in the system (for example, re-read case status and sign-off) instead of trusting earlier messages | 2 |
 | D. Cross-stage ledger | Record key facts and decisions from each stage in a structured file, and consult it before each later stage | 5, and 2 |
 | E. Policy criteria matrix | Extract the policy's criteria into a checklist with an evidence pointer for each, and fill it before deciding | 1, 4 |
 
-The lab's Codex release (`--harness codex`) keeps what the agent collects in data structures under `data_structures/`, checked after every call. That covers A and part of D and E directly. Fixes B and C are cheap additions that could sit on top of either harness. We test them together as a prompt addition to production Codex (the `codex-shipped+verify` condition).
+Fixes B and C are cheap additions that could sit on top of any harness. We test them together as a prompt addition to production Codex (the `codex-shipped+verify` condition), and test A as a lossless output proxy (`codex-shipped+proxy`).
 
 ## How we test it
 
-`headtohead/run.py` runs production Codex (`codex-shipped`), the lab's Codex release (`codex`), and production Codex with our verify-before-finishing prompt (`codex-shipped+verify`) on the same Codex version and model (gpt-5.6-terra), on mock-EHR tasks served through MCP, with a context window well below the environment size. The task families map to the categories above:
+`headtohead/run.py` runs production Codex (`codex-shipped`), production Codex with our verify-before-finishing prompt (`codex-shipped+verify`), and production Codex behind a lossless output proxy (`codex-shipped+proxy`) on the same Codex version and model (gpt-5.6-terra), on mock-EHR tasks served through MCP, with a context window well below the environment size. The task families map to the categories above:
 
 - update: new results arrive mid-task, so acting on stale values gives a wrong decision (1)
 - distance: the needed allergy is buried in an old note that truncation tends to cut (1, 3)
 - interleave: later messages change earlier requests, so the agent must keep its record of actions straight (2, 5)
 - distractor: near-miss values test whether exact details survive (3)
 
-If the lab's method closes the gap mainly on update, distance, and interleave at small context windows, that supports fixes A and D. If failures remain on interleave or incomplete workflows, fix C is the natural next step.
+If the proxy closes the gap mainly on update and distance at small context windows, that supports fix A. If failures remain on interleave or incomplete workflows, fix C is the natural next step.
 
 ## Limits
 

@@ -1,1 +1,1 @@
-"""Head-to-head runs of Codex harnesses (via the lab's `ours` runner) on mock-EHR tasks."""
+"""Head-to-head runs of Codex conditions on mock-EHR tasks."""

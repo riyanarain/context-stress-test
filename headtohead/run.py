@@ -1,14 +1,23 @@
-"""Run mock-EHR tasks through `ours` with several Codex harnesses and context windows.
+"""Run mock-EHR tasks through a Codex runner with several conditions and context windows.
 
 Each run gets the EHR as an MCP server (ehr/mcp_server.py). The server saves the
 environment state after every tool call, and we grade from that state.
 
-`ours` and its runs stay outside this repo (it is not for redistribution).
+The runner is an external command (--runner-bin) that launches Codex and writes a run folder. It
+is called as
+
+    RUNNER run --harness H --model M --context-window N --lane L --prompt P --task ID \
+        --mcp-servers FILE --runs-root DIR --wall-clock-s S [--follow-up TEXT ...]
+
+where --mcp-servers is a JSON file naming the "ehr" server, and the run folder (a directory under
+DIR whose name starts with ID) holds run.json with a status or exit_reason. The runner used for the
+reported results is not part of this repo; tests/fake_runner.py shows the contract. The EHR, the
+proxy, task generation and grading do not need it (see README.md, "Demo").
 
 Examples:
     python -m headtohead.run --dry-run
     python -m headtohead.run --families update distance --levels 0 2 --limit 1 \
-        --harnesses codex-shipped codex --windows 16000 --out runs/h2h_pilot
+        --harnesses codex-shipped codex-shipped+proxy --windows 48000 --out runs/h2h_pilot
     python -m headtohead.run --report runs/h2h_pilot
 """
 
@@ -51,11 +60,6 @@ Before you call finish, check your work against the system, not your memory:
 3. Confirm each required action is recorded, cancel any action that no longer applies, and take any that are missing.
 If a tool output was cut short, query it again more narrowly (for example with test_name) before relying on it.
 If you see an [ALERT], re-read the records it mentions.""",
-    # Workaround for a crash in the lab harness's data-structure check (reports/proxy_v2.md): it fails on a
-    # field type given as a list. This only restates the descriptor format; use it with --harness codex.
-    "schemahint": """
-If you write data structure descriptors, give each field's "type" as one type name, such as "string", "number",
-"integer", "boolean", "date", "array" or "object". Never give a list of types such as ["string", "null"].""",
 }
 
 
@@ -197,7 +201,7 @@ def build_command(args, task: dict, cond: str, window: int, mcp_path: Path) -> l
     for v in condition_variants(cond):
         if v in VARIANTS:
             prompt += "\n" + VARIANTS[v]
-    cmd = [args.ours_bin, "run", "--harness", harness, "--model", args.model, "--context-window", str(window),
+    cmd = [args.runner_bin, "run", "--harness", harness, "--model", args.model, "--context-window", str(window),
            "--lane", args.lane, "--prompt", prompt,
            "--task", run_task_id(task, cond, window), "--mcp-servers", str(mcp_path),
            "--runs-root", str(Path(args.runs_root).expanduser()),
@@ -226,7 +230,7 @@ def run_one(args, task_path: Path, task: dict, harness: str, window: int, out: P
     runs_root = Path(args.runs_root).expanduser()
     runs_root.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
-    with open(jdir / "ours.log", "w") as log:
+    with open(jdir / "runner.log", "w") as log:
         proc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
     run_dir = find_run_dir(runs_root, run_task_id(task, harness, window), t0)
     run = {}
@@ -298,7 +302,7 @@ def main() -> None:
     ap.add_argument("--levels", nargs="+", type=int, default=[0, 2])
     ap.add_argument("--limit", type=int, default=1, help="tasks per (family, level); 0 = all")
     ap.add_argument("--harnesses", nargs="+",
-                    default=["codex-shipped", "codex", "codex-shipped+verify", "codex-shipped+proxy"],
+                    default=["codex-shipped", "codex-shipped+verify", "codex-shipped+proxy"],
                     help="conditions: a harness, or HARNESS+VARIANT[+VARIANT...] (verify: prompt addition; proxy: lossless "
                          "output proxy; proxy2, proxy2-bm25, ...: proxy v2 with one search method each, see SERVER_VARIANTS; "
                          "proxy3, proxy3p: concept search, proxy3p with patient-scoped search and patient labels; "
@@ -312,8 +316,8 @@ def main() -> None:
     ap.add_argument("--model-info-dir", default=None)
     ap.add_argument("--borrow-model-info", default=None)
     ap.add_argument("--wall-clock-s", type=int, default=1800)
-    ap.add_argument("--ours-bin", default="ours")
-    ap.add_argument("--runs-root", default="~/ours-work/runs", help="where ours writes its run folders (outside the repo)")
+    ap.add_argument("--runner-bin", default="codex-runner", help="external command that launches Codex (see the module docstring)")
+    ap.add_argument("--runs-root", default="~/codex-runs", help="where the runner writes its run folders (outside the repo)")
     ap.add_argument("--python", default=sys.executable, help="python that runs the EHR MCP server")
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--out", default="runs/h2h")

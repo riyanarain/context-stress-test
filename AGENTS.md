@@ -4,9 +4,11 @@ Guide for coding agents (and people) working in this repo. Read this first.
 
 ## What this project is
 
-CS 224V project (Brooke Ballhaus, Riya Narain; mentor Vidhyakshaya Kannan). We study how much of production Codex's failure on long-horizon healthcare work comes from lost context, and whether the lab's context management release or a prompt fix helps. Part one analyzes public CHI-Bench traces (`chibench/`, `reports/codex_failures.md`). Part two runs controlled head-to-head comparisons on our agentic mock EHR through the lab's Codex release (`ehr/`, `headtohead/`, `reports/headtohead_results.md`). Running CHI-Bench itself needs Anthropic and OpenAI API keys, which the project did not have.
+CS 224V project by Brooke Ballhaus and Riya Narain. We study how much of production Codex's failure on long-horizon healthcare work comes from lost context, and whether managing context at the tool layer or with a prompt fix helps. Part one analyzes public CHI-Bench traces (`chibench/`, `reports/codex_failures.md`). Part two runs controlled comparisons on our agentic mock EHR (`ehr/`, `headtohead/`, `reports/headtohead_results.md`). Running CHI-Bench itself needs Anthropic and OpenAI API keys, which the project did not have.
 
-Results so far are summarized in README.md. Update `reports/headtohead_results.md` when new runs finish.
+Results are summarized in README.md and `reports/results_overall.md`. Update `reports/headtohead_results.md` when new runs finish.
+
+To see the main result in under a second with no keys or data, run `python -m ehr.demo`.
 
 All patient data in this repo is synthetic. Do not add real patient data.
 
@@ -45,8 +47,6 @@ python -m chibench.analyze data/chibench/audit_ours.csv
 
 Add `--dry-run` to `run.sh` to print commands without running them. Configs use `openai/gpt-5.5`; public costs put it near $1.85 per trial plus $0.05 to $0.30 for grading, and `gpt-5.6-luna` near $0.30. Change the `model` in a config to switch.
 
-The lab's Codex release (shared privately) is not wired in yet. When it arrives, add it as a second row in each config, likely via a custom agent per CHI-Bench `docs/extending.md`. Do not commit the release itself.
-
 Audit signals (see `chibench/audit.py`): truncated tool outputs and tokens hidden (Codex), outputs offloaded to files and whether they were reopened (Claude Code), handbook reads and re-reads, peak prompt tokens (when the harness logs them), and which check groups failed. Public traces are correlational; only our controlled runs (same agent, context policy changed) test causes.
 
 ## Layout
@@ -62,6 +62,7 @@ ehr/                  agentic mock EHR (sandbox)
   generate.py         CLI: build task files
   oracle.py           cheating solver that reads hidden state (pipeline checks only)
   ledger.py           list_my_actions: automatic action log with evidence links (--ledger)
+  demo.py             offline demo: buried allergy with a truncating harness vs the proxy (start here)
   ledger_demo.py      offline scripted demo of list_my_actions
   ledger_replay.py    replay a logged run's calls with ledger v2 options, offline
   difficulty_check.py scripted strategies showing each difficulty knob works
@@ -83,9 +84,11 @@ data/                 generated data (gitignored)
 runs/                 run outputs and traces (gitignored)
 ```
 
-## Head-to-head: production Codex vs the lab's method (via `ours`)
+## Head-to-head: production Codex and fixes
 
-The lab's runner `ours` (private, macOS only, not for redistribution; never commit it or its runs) runs Codex 0.159 with different harnesses: `codex-shipped` (production Codex) and `codex` (the lab's data-structure method). Per Yucheng, `codex-shipped-direct`, `codex-clm`, and `codex-scroll` are other baselines from their own comparisons; we skip them. `headtohead/run.py` gives it the mock EHR as an MCP server (`ehr/mcp_server.py`, no dependencies), so the agent reads records and takes actions through tools, and grades the final state from the state file the server writes after every call. A `--context-window` below the roughly 60K-token environment puts it under context pressure. Yucheng recommends at least 48K, because the system prompt alone takes a large share of 24K, so use 48K (the default) or more. Do not report 24K results for the lab's harness.
+`headtohead/run.py` runs mock-EHR tasks through a Codex runner, a command you supply with `--runner-bin`. The runner launches Codex (we used 0.159) with the EHR as an MCP server (`ehr/mcp_server.py`, no dependencies), so the agent reads records and takes actions through tools. The driver grades the final state from the state file the server writes after every call. The command-line contract the runner must follow is in the docstring of `headtohead/run.py`, and `tests/fake_runner.py` is a working stand-in. The runner used for the reported results is not part of this repo, so the Codex runs cannot be repeated from the repo alone; everything else (the EHR, task generation, proxy, grading, demo, analysis of public traces, tests) can.
+
+A `--context-window` below the roughly 60K-token environment puts the agent under context pressure. We use 48K (the default) or more, because the system prompt alone takes a large share of a smaller window.
 
 ```
 python -m headtohead.run --dry-run
@@ -94,7 +97,7 @@ python -m headtohead.run --levels 0 2 --limit 1 --windows 48000 --workers 2 --ou
 python -m headtohead.run --report runs/h2h_pilot
 ```
 
-Defaults: model gpt-5.6-terra, ChatGPT subscription lane, 48K window, and four conditions: `codex-shipped` (production), `codex` (the lab's release), `codex-shipped+verify` (production plus our verify-before-finishing prompt, fixes B and C), and `codex-shipped+proxy` (production behind the lossless output proxy, below). `ours` writes its run folders to `~/ours-work/runs`; our results and per-run logs go to `runs/` (gitignored). Reruns skip completed runs. A run that ends with `usage_limit` means the ChatGPT quota ran out; wait and rerun.
+Defaults: model gpt-5.6-terra, ChatGPT subscription lane, 48K window, and three conditions: `codex-shipped` (production Codex), `codex-shipped+verify` (production plus our verify-before-finishing prompt, fixes B and C), and `codex-shipped+proxy` (production behind the lossless output proxy, below). The runner writes its run folders to `~/codex-runs`; results and per-run logs go to `runs/` (gitignored). Reruns skip completed runs. A run that ends with `usage_limit` means the ChatGPT quota ran out; wait and rerun.
 
 ### Long charts (level 3)
 
@@ -109,7 +112,7 @@ python -m headtohead.run --tasks data/ehr_l3/marathon --levels 3 --limit 0 --wor
 
 ### No paging (level 4)
 
-Level 4 is level 3 with about 900 extra visits per chart (a full `get_encounters` read is about 28K tokens) and no `offset`/`limit` arguments, so a full read is the only way to see the buried note. An agent whose harness truncates the output cannot get the middle back; a harness that keeps tool results in full (the lab's lossless approach) can. At level 3 every condition paged through and solved every task, which is why level 4 exists.
+Level 4 is level 3 with about 900 extra visits per chart (a full `get_encounters` read is about 28K tokens) and no `offset`/`limit` arguments, so a full read is the only way to see the buried note. An agent whose harness truncates the output cannot get the middle back; a harness that keeps tool results in full can. At level 3 every condition paged through and solved every task, which is why level 4 exists.
 
 ```
 python -m ehr.generate --families distance --levels 4 --out data/ehr_l4
@@ -168,7 +171,7 @@ python -m agents.report runs/main --csv
 
 `--price-in` and `--price-out` are USD per million tokens for your model and only affect the cost column. Reruns skip finished episodes, so an interrupted run can be resumed with the same command. Use `--temperature -1` for models that reject a temperature setting.
 
-Gemini notes: the free tier allows only about 20 requests per day per model, and one episode can need 20 to 80 requests, so real runs need a paid tier (the project has education credits; set a budget alert first). `--reasoning-effort low` makes Gemini 3 models faster and cheaper.
+Gemini notes: the free tier allows only about 20 requests per day per model, and one episode can need 20 to 80 requests, so real runs need a paid tier (set a budget alert first). `--reasoning-effort low` makes Gemini 3 models faster and cheaper.
 
 Useful flags: `--reasoning-effort`, `--families`, `--levels`, `--limit` (tasks per family and level), `--policies`, `--max-steps` (default 80), `--truncate-chars` (default 3000), `--summary-budget` (tokens, default 16000).
 
@@ -209,8 +212,8 @@ Add a builder in `ehr/families.py` (use `select_patients` and `finalize`), its r
 
 - Run `python -m pytest` before committing. Tests must not need data downloads or API keys.
 - Keep tasks deterministic: all randomness goes through the seeded `random.Random` passed to builders.
-- Do not add AI tools as commit authors or co-authors (no Co-Authored-By trailers).
-- Do not commit the mentor lab's paper (under submission) or their Codex library build. Reference them only in private notes.
+- Commit as yourself. Do not add AI tools as commit authors or co-authors (no Co-Authored-By trailers).
+- Never commit API keys, run folders (`runs/`) or generated data (`data/`).
 - Plain, short prose in docs. No em dashes.
 
 ## Fix 2: lossless output proxy
@@ -222,7 +225,7 @@ python -m headtohead.run --tasks data/ehr_l4/tasks --levels 4 --limit 0 --worker
 python -m headtohead.run --tasks data/ehr_l4_long/marathon --levels 4 --limit 0 --workers 1 --model gpt-6-luna --harnesses codex-shipped+proxy --out runs/h2h_l4_long
 ```
 
-### Proxy v2 (untested with agents)
+### Proxy v2
 
 Extra server flags, all off by default, so `--proxy-budget 8000` alone behaves exactly as before:
 
@@ -254,7 +257,7 @@ python -m ehr.search_bench --states 'runs/**/ehr_state.json'
 
 Full write-up of the search work, every test, and the results: `reports/search_v3.md`.
 
-### Patient labels (`--proxy-patient-labels`, untested with agents)
+### Patient labels (`--proxy-patient-labels`)
 
 In the all-v3 marathon, Codex searched every stored output with a patient ID as `filter`, which matched nothing because chart records never contain the ID, and it swapped two patients' orders after searching charts by handle, since results named only the handle (`reports/search_v3.md`, section 8). Server flag `--proxy-patient-labels`, off by default, needs `--proxy-v2`: a `filter` that is a patient ID (or patient IDs among the query words) limits `search_output` to that patient's stored outputs and says so at the top of the result, and one-handle search results, `read_output` pages and the note on a cut output name the handle's tool and patient (`OUT-35 (get_encounters P0536) line 885:`). Tool names and arguments are unchanged; only the `filter` text in `search_output`'s description changes. Runner variant `proxy3p` (proxy3 plus the flag): `codex-shipped+proxy3p`, `codex-shipped+proxy3p+findable+ledger2`. With the flag off, replays of all 136 logged jobs are byte-identical to before (with a fixed `PYTHONHASHSEED`). Tests: `tests/test_patient_labels.py`.
 
@@ -270,7 +273,7 @@ Built by transforming the level-4 distance tasks (and marathons, wording only), 
 python -m ehr.variants --src data/ehr_l4/tasks --out data/ehr_variants --levels 2 4
 python -m ehr.variants --marathons data/ehr_l4_long16 --out data/ehr_variants_long16
 python -m ehr.variants_check data/ehr_variants/tasks data/ehr_variants_long16/marathon data/ehr_variants_long16/marathon_singles
-python -m headtohead.run --tasks data/ehr_variants/tasks --levels 4 --limit 3 --workers 1 --model gpt-6-luna --harnesses codex+schemahint codex-shipped+proxy3 codex-shipped+proxy3-digest --out runs/h2h_variants_quick   # quick version; see reports/search_v3.md section 6 for the full one
+python -m headtohead.run --tasks data/ehr_variants/tasks --levels 4 --limit 3 --workers 1 --model gpt-6-luna --harnesses codex-shipped+proxy3 codex-shipped+proxy3-digest --out runs/h2h_variants_quick   # quick version; see reports/search_v3.md section 6 for the full one
 ```
 
 ## Fix 1 and Fix 4: automatic action log with evidence links
@@ -285,7 +288,7 @@ python -m pytest tests/test_ledger.py
 python -m headtohead.run --tasks data/ehr_l4_long/marathon --levels 4 --limit 0 --workers 1 --model gpt-6-luna --harnesses codex-shipped+ledger codex-shipped+proxy+ledger --out runs/h2h_ledger
 ```
 
-### Ledger v2 (untested with agents)
+### Ledger v2
 
 On Dec 1, `codex-shipped+proxy+ledger` got 40 of 48 marathon subtasks and 20 of 20 single tasks. Codex rarely called `list_my_actions`, and never where it would have helped. Production Codex treats MCP tools as deferred and looks them up again after a compaction, so a pull tool can drop out of sight (`reports/ledger_v2.md`). Ledger v2 pushes short server records into results the agent reads anyway. Server flags, all off by default (each implies `--ledger`; with none, results and state are byte-identical to before):
 
@@ -302,25 +305,25 @@ python -m ehr.ledger_replay runs/ledger_l4_long16/jobs/marathon-L4-000__codex-sh
 python -m ehr.ledger_replay JOB --all --patients P0055
 ```
 
-### Findable proxy tools (untested with agents)
+### Findable proxy tools
 
 Production Codex finds deferred MCP tools by filtering its tool list on words such as patient, encounter, note or medication, and after a compaction its narrow lookups stopped returning `search_output` (`reports/ledger_v2.md`). Server flag `--proxy-findable`, runner variant `findable`, off by default: the descriptions of `search_output`, `read_output`, `list_outputs` and `list_my_actions` name what stored outputs hold (a patient's chart: encounters and clinician notes, history, allergies, medications, labs, orders; inbox messages), and the note on a cut output names the hidden lines and the EHR tools. Names, arguments, search behavior and grading are unchanged. It stacks with any proxy or ledger variant (`codex-shipped+proxy+findable`, `codex-shipped+proxy+findable+ledger2`, `codex-shipped+proxy+findable+ledger-gap`, `codex-shipped+proxy2-full+findable`); alone it is rejected. Tests: `tests/test_findable.py`.
 
-Offline check of Codex's real tool lookups against the tool list with and without the flag (read only; needs the `ours` run folders):
+Offline check of Codex's real tool lookups against the tool list with and without the flag (read only; needs the runner's run folders):
 
 ```
-python -m headtohead.calls --lookups ~/ours-work/runs/*codex-shipped*
+python -m headtohead.calls --lookups ~/codex-runs/*codex-shipped*
 ```
 
 ## Analysis scripts
 
-Miss breakdown: which subtasks each condition missed and why (buried allergy, session note, distractor threshold, crash, other), plus proxy tool use. Run on Riya's machine, where the run folders are:
+Miss breakdown: which subtasks each condition missed and why (buried allergy, session note, distractor threshold, crash, other), plus proxy tool use. Run it where the run folders are:
 
 ```
 python -m headtohead.breakdown runs/h2h_l4 runs/h2h_l4_long runs/h2h_l4_long3 runs/h2h_l4_long16 --out reports/headtohead_breakdown.md
 ```
 
-Per-task tool use in marathons (encounter reads, searches, `list_my_actions`, writes) and, when the `ours` run folder is still on disk, each compaction and Codex tool lookup with whether it returned `search_output`:
+Per-task tool use in marathons (encounter reads, searches, `list_my_actions`, writes) and, when the runner's run folder is still on disk, each compaction and Codex tool lookup with whether it returned `search_output`:
 
 ```
 python -m headtohead.calls runs/ledger_l4_long16 runs/search_l4_long16

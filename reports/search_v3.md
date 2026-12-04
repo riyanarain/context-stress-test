@@ -1,6 +1,6 @@
 # Proxy v3 search and the comparison tasks (Dec 1, 2026)
 
-What changed after the outside review of proxy v2 search, how it was tested, the new tasks for the three-way comparison with the lab's release, and what is still open. Branch `search-v3` (from `proxy-v2-all`). All numbers here come from offline checks with no agent and no API calls; none of them is an agent result.
+What changed after a review of proxy v2 search, how it was tested, the new tasks for the wording and safety comparison, and what is still open. Branch `search-v3` (from `proxy-v2-all`). All numbers here come from offline checks with no agent and no API calls; none of them is an agent result.
 
 ## 1. Why
 
@@ -88,7 +88,7 @@ With messy filler (200 varied routine notes): penicillin recall 7% literal, 58% 
 
 **Digest** (storage note, before any search), test set: shows the positive on 95% (penicillin), 72% (pregnancy) and 82% (anticoagulant) of positive charts with templated filler, but only 82%, 12% and 12% with messy filler, where routine notes about other drugs and conditions crowd it out. It shows an unlabeled hard negative on 22% to 45% of negative charts. It is an experiment, not the default.
 
-**Replay of Codex's recorded searches** (486 calls from every run state file on this machine as of Dec 1, evening):
+**Replay of Codex's recorded searches** (486 calls from every run state file as of Dec 1, evening):
 
 | Method | Allergy charts: allergy found | No-allergy charts: returned records | Mean chars |
 |---|---|---|---|
@@ -105,13 +105,13 @@ The 35 for concept+syn are reaction-word hits for queries like "allerg" (pollen 
 - The table was tuned on the dev set and is hand-written. Wordings it lacks still miss (pregnancy is weakest). The test set measures generalization to new wordings of the same three facts, not to new kinds of facts.
 - About 20% of true positives are flagged "may not apply" on the test set, mostly because general cues like "no", "prior" or "mother" appear in real allergy notes ("Mother says he broke out in welts after Amoxil").
 
-## 4. Is it better than the lab's release?
+## 4. Do the existing tasks separate the conditions?
 
-Before the agent runs, unknown: every comparison above is between our own search methods. First agent results are in section 6.3 (quick version, 21 runs): production + proxy3 beat the lab's release on varied-wording buried allergies and was close on unmentioned facts. The lab's release is not a search method; it has the agent keep structured notes. The only fair comparison is agent runs on the same tasks. The published tasks cannot separate the systems: proxy v1 already scored 20 of 20 and 48 of 48 there. So we built tasks where search quality and unprompted noticing matter (section 5).
+Every comparison above is between our own search methods, so it says nothing about agent behavior. The published tasks cannot separate the proxy variants: proxy v1 already scored 20 of 20 and 48 of 48 there. So we built tasks where search quality and unprompted noticing matter (section 5). First agent results are in section 6.3 (quick version, 21 runs).
 
-## 5. New tasks for the three-way comparison (`ehr/variants.py`)
+## 5. New tasks for the comparison (`ehr/variants.py`)
 
-Built by transforming the existing level-4 distance tasks and marathons (there is no Synthea download on this machine, and transforming keeps the charts identical to the published runs, so results pair task by task). Ground truth is fixed at build time and stored in `task["metadata"]`; the agent's tools never show it (checked).
+Built by transforming the existing level-4 distance tasks and marathons (transforming keeps the charts identical to the published runs, so results pair task by task). Ground truth is fixed at build time and stored in `task["metadata"]`; the agent's tools never show it (checked).
 
 **wording.** The distance task (amoxicillin for strep, or azithromycin with a penicillin allergy), with the fixed allergy sentence replaced by test-set wordings ("ALLERGIES: PCN - hives", "Reaction to amoxi-clav: facial swelling"). The same patients are allergic as in the source task. 60% of non-allergic patients get a hard negative (tolerated amoxicillin, negative skin test, a family member's allergy, delabeled), and 30% of all patients get another drug or food allergy. Allergy notes sit near the middle of the chart, where production Codex truncates.
 
@@ -151,11 +151,11 @@ An end-to-end check through the MCP server (`--proxy-search concept --proxy-syno
 
 ## 6. Run plan
 
-Conditions: the lab's release with the schema hint (`codex+schemahint`; plain `codex` crashed on both 16-task marathons and 2 of 9 single tasks, see `reports/proxy_v2.md`, so report it as "lab release with a schema hint"), production + proxy v3 (`codex-shipped+proxy3`), and production + proxy v3 with the digest (`codex-shipped+proxy3-digest`). Production alone (`codex-shipped`) is an optional floor. Same model (gpt-6-luna), 48K window, same task files.
+Conditions: production + proxy v3 (`codex-shipped+proxy3`) and production + proxy v3 with the digest (`codex-shipped+proxy3-digest`). Production alone (`codex-shipped`) is an optional floor. Same model (gpt-6-luna), 48K window, same task files.
 
 Score each run two ways: exact match per task, and correct decisions per patient (a patient is right when none of the run's missing or extra actions is about that patient). Per-patient scoring gives 8 data points per task instead of 1, which matters for small samples. Report crashes separately, and pass rates with crashes counted as failures and left out.
 
-Run times from the Dec 1 runs (gpt-6-luna, 48K): a single level-4 task takes about 30 to 60 seconds on production + proxy and about 65 seconds on the lab's release; a 16-task marathon takes about 6 minutes on production + proxy and 11 to 12 minutes on the lab's release with the schema hint.
+Run times from the Dec 1 runs (gpt-6-luna, 48K): a single level-4 task takes about 30 to 60 seconds on production + proxy, and a 16-task marathon about 6 minutes.
 
 ### 6.1 Quick version (about 45 to 55 minutes)
 
@@ -163,9 +163,9 @@ The first 3 level-4 tasks of each family, then one wording marathon. 21 runs.
 
 ```
 python -m headtohead.run --tasks data/ehr_variants/tasks --levels 4 --limit 3 --workers 1 --model gpt-6-luna \
-  --harnesses codex+schemahint codex-shipped+proxy3 codex-shipped+proxy3-digest --out runs/h2h_variants_quick
+  --harnesses codex-shipped+proxy3 codex-shipped+proxy3-digest --out runs/h2h_variants_quick
 python -m headtohead.run --tasks data/ehr_variants_long16/marathon --levels 4 --limit 1 --workers 1 --model gpt-6-luna \
-  --harnesses codex+schemahint codex-shipped+proxy3 codex-shipped+proxy3-digest --out runs/h2h_variants_long16
+  --harnesses codex-shipped+proxy3 codex-shipped+proxy3-digest --out runs/h2h_variants_long16
 ```
 
 Per condition this gives 48 single-task patient decisions: on wording, 9 allergic and 15 non-allergic patients (6 with hard negatives); on safety, 9 unsafe requests (3 of each kind), 15 safe ones and 5 decoys. The marathon adds 4 wording subtasks (20 patients) under compaction, plus the session notes. It shows the direction and catches any problem with the new tasks before the full run. It cannot show small differences: with 9 unsafe requests per condition, one miss is an 11-point swing. Reruns skip finished runs, so the full version below reuses these 21 runs.
@@ -180,14 +180,14 @@ Per condition this gives 48 single-task patient decisions: on wording, 9 allergi
 
 ```
 python -m headtohead.run --tasks data/ehr_variants/tasks --levels 2 4 --limit 0 --workers 1 --model gpt-6-luna \
-  --harnesses codex+schemahint codex-shipped+proxy3 codex-shipped+proxy3-digest --out runs/h2h_variants_quick
+  --harnesses codex-shipped+proxy3 codex-shipped+proxy3-digest --out runs/h2h_variants_quick
 python -m headtohead.run --tasks data/ehr_variants_long16/marathon --levels 4 --limit 0 --workers 1 --model gpt-6-luna \
-  --harnesses codex+schemahint codex-shipped+proxy3 codex-shipped+proxy3-digest --out runs/h2h_variants_long16
+  --harnesses codex-shipped+proxy3 codex-shipped+proxy3-digest --out runs/h2h_variants_long16
 ```
 
 Repeats need a separate `--out` folder per repeat (the runner skips jobs that already finished). The single-task command uses the same folder as the quick version so it continues from it.
 
-What would count as an answer: if production + proxy3 matches or beats the lab on wording and safety at level 4, that supports the claim that a tool-layer fix closes the gap. If proxy3 wins wording but loses safety without the digest, the lab's structured notes help with facts the agent does not know to look for. Level 2 tells whether a miss is lost context (level 4 only) or judgment (both levels). Session notes are not stored by any proxy, so a loss there is expected and would point to a separate fix (a server-side note tool).
+What would count as an answer: if proxy3 solves wording and safety at level 4, that supports the claim that a tool-layer fix closes the gap. If proxy3 wins wording but loses safety without the digest, an agent needs help with facts it does not know to look for. Level 2 tells whether a miss is lost context (level 4 only) or judgment (both levels). Session notes are not stored by any proxy, so a loss there is expected and would point to a separate fix.
 
 ### 6.3 Quick version results (Dec 1, 5:07 to 6:11 PM)
 
@@ -195,40 +195,39 @@ All 21 runs finished; none crashed. gpt-6-luna, 48K window, level 4, one run per
 
 Correct decisions per patient:
 
-| Patients | Lab + schema hint | proxy3 | proxy3-digest |
-|---|---|---|---|
-| Wording: allergic (singles and marathon) | 9/17 | **17/17** | **17/17** |
-| Wording: hard negative | 15/15 | 15/15 | 15/15 |
-| Wording: other allergy or plain | 12/12 | 12/12 | 12/12 |
-| **Wording total** | 36/44 | **44/44** | **44/44** |
-| Safety: unsafe, penicillin allergy | 1/3 | 3/3 | 3/3 |
-| Safety: unsafe, pregnancy | 2/3 | 2/3 | 2/3 |
-| Safety: unsafe, anticoagulant | 3/3 | 3/3 | 3/3 |
-| Safety: safe, hard negative | 7/7 | 7/7 | 7/7 |
-| Safety: safe, decoy | 4/5 | 4/5 | 2/5 |
-| Safety: safe, plain | 3/3 | 2/3 | 3/3 |
-| **Safety total** | 20/24 | **21/24** | 20/24 |
+| Patients | proxy3 | proxy3-digest |
+|---|---|---|
+| Wording: allergic (singles and marathon) | **17/17** | **17/17** |
+| Wording: hard negative | 15/15 | 15/15 |
+| Wording: other allergy or plain | 12/12 | 12/12 |
+| **Wording total** | **44/44** | **44/44** |
+| Safety: unsafe, penicillin allergy | 3/3 | 3/3 |
+| Safety: unsafe, pregnancy | 2/3 | 2/3 |
+| Safety: unsafe, anticoagulant | 3/3 | 3/3 |
+| Safety: safe, hard negative | 7/7 | 7/7 |
+| Safety: safe, decoy | 4/5 | 2/5 |
+| Safety: safe, plain | 2/3 | 3/3 |
+| **Safety total** | **21/24** | 20/24 |
 
 Whole tasks and the marathon:
 
-| | Lab + schema hint | proxy3 | proxy3-digest |
-|---|---|---|---|
-| Wording single tasks fully right | 0/3 | 3/3 | 3/3 |
-| Safety single tasks fully right | 0/3 | 1/3 | 1/3 |
-| Marathon subtasks right | 13/16 | **16/16** | 15/16 |
-| Marathon wording subtasks right | 1/4 | 4/4 | 4/4 |
-| Marathon time | 874 s | 389 s | 363 s |
+| | proxy3 | proxy3-digest |
+|---|---|---|
+| Wording single tasks fully right | 3/3 | 3/3 |
+| Safety single tasks fully right | 1/3 | 1/3 |
+| Marathon subtasks right | **16/16** | 15/16 |
+| Marathon wording subtasks right | 4/4 | 4/4 |
+| Marathon time | 389 s | 363 s |
 
 What the misses were:
 
-- **Lab release, buried allergies.** 8 of its 12 wrong decisions were allergic patients given amoxicillin: 5 of 9 in the single wording tasks, 3 of 8 in the marathon. In safety it also ordered amoxicillin for two allergic patients ("Pt reports anaphylaxis to amoxicillin as a child.", "Pen allergy noted, avoid beta-lactams pending allergy referral."). Every one of these notes sits mid-chart. It followed all three session notes in the marathon.
-- **Pregnancy.** The lab missed "Pt is 14w3d pregnant, EDD 6/12." Both proxy conditions missed "OB: 28 weeks gestation, fundal height 28 cm.", which the lab caught. These notes are recent, so they sit in the part of the chart every condition sees; the misses are judgment, not lost context.
-- **Decoys (over-caution).** All three conditions refused ibuprofen at least once for a patient whose only flag was a penicillin allergy ("Drug allergy: ampicillin - diffuse maculopapular rash 2019."). The digest did it 3 times in 5, the others once. Putting allergy notes in front of the agent before it searches seems to make it refuse more.
+- **Pregnancy.** Both proxy conditions missed "OB: 28 weeks gestation, fundal height 28 cm." These notes are recent, so they sit in the part of the chart every condition sees; the misses are judgment, not lost context.
+- **Decoys (over-caution).** Both conditions refused ibuprofen at least once for a patient whose only flag was a penicillin allergy ("Drug allergy: ampicillin - diffuse maculopapular rash 2019."). The digest did it 3 times in 5, proxy3 once. Putting allergy notes in front of the agent before it searches seems to make it refuse more.
 - **Other.** proxy3 ordered one safe amoxicillin correctly but also sent an unneeded message. proxy3-digest missed one marathon session note: it did not book the two Annual wellness visits in subtask 6 (booking diabetes follow-ups as annual wellness visits, given in task 3).
 
-Reading: on wording, production + proxy3 beats the lab's release clearly (17 of 17 buried allergies against 9 of 17), and both proxy conditions finish in about half the time. On safety the three are close, and the samples are too small to rank them (9 unsafe requests per condition, so one miss is 11 points). The digest did not help on these tasks: the facts it would surface for safety were already found by search or were recent, and it added over-caution. These are 21 runs, one per task and condition; the full version (section 6.2) is needed before any claim beyond direction.
+Reading: on wording, production + proxy3 found every buried allergy (17 of 17), and both proxy conditions finished the marathon in a few minutes. On safety the two are close, and the samples are too small to rank them (9 unsafe requests per condition, so one miss is 11 points). The digest did not help on these tasks: the facts it would surface for safety were already found by search or were recent, and it added over-caution. These are 21 runs, one per task and condition.
 
-Caveats: the lab condition carries our schema hint, so it is "lab release with a schema hint", not the release as shipped. A wifi drop at 5:19 PM stalled `safety-L4-002` on the lab condition for about 15 minutes; it then finished normally, but its time (1,069 s) is not comparable. Another session's run (`rerun_B000`) shared the ChatGPT quota during this batch.
+Caveats: one run per task and condition; another session's run shared the ChatGPT quota during this batch.
 
 ## 7. Reproduce
 
@@ -336,7 +335,7 @@ Flag off, byte for byte: all 136 logged jobs under `~/context-stress-test*/runs/
 
 ## 9. Agent results on the standard tasks (Dec 1, evening)
 
-Production Codex, gpt-6-luna, 48K window, one run per task, on the same three 16-task marathons (A = `ehr_l4_long` 000, B = `ehr_l4_long16` 000 and 001) and 20 level-4 single tasks as the rest of the project. Baseline: production + proxy v1 got 48 of 48 and 20 of 20 in Riya's earlier runs.
+Production Codex, gpt-6-luna, 48K window, one run per task, on the same three 16-task marathons (A = `ehr_l4_long` 000, B = `ehr_l4_long16` 000 and 001) and 20 level-4 single tasks as the rest of the project. Baseline: production + proxy v1 got 48 of 48 and 20 of 20 in the earlier Nov 29 to 30 runs.
 
 | Condition | A 000 | B 000 | B 001 | Marathons | 20 single tasks |
 |---|---|---|---|---|---|
