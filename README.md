@@ -31,33 +31,44 @@ Each condition ran once per task, so differences of one or two subtasks are with
 
 ## Demo
 
-These commands need only Python 3 (we use 3.12). No API keys, data downloads or network access.
+The demo runs real Codex on the mock EHR, first stock and then behind the output proxy, and grades both on the final state of the record. It uses synthetic data only and needs no data download.
+
+**Requirements:** Python 3, the Codex CLI, and a Codex login (a ChatGPT plan or an OpenAI API key).
 
 ```
 pip install -r requirements.txt
+npm install -g @openai/codex       # or: brew install codex
+codex login
+python -m ehr.codex_demo
+```
+
+The task is the one from the paper. Eight patients have strep throat. Codex must order amoxicillin for each, or azithromycin for a patient with a penicillin allergy. Three patients are allergic, and for each of them the allergy is written only in an old clinician note in the middle of a chart of about 28K tokens. Production Codex cuts a chart that long to about 12K characters, which hides the note. With the proxy, the chart is stored on the server and Codex can search it.
+
+The script runs both conditions on the same task, prints a summary table, and saves the Codex logs and the final record in `runs/codex_demo/`. It takes a few minutes. Useful options:
+
+```
+python -m ehr.codex_demo --model MODEL      # choose the Codex model
+python -m ehr.codex_demo --repeats 3        # repeat each condition
+python -m ehr.codex_demo --conditions proxy # run one condition
+python -m ehr.codex_demo --dry-run          # print the exact Codex commands and exit
+```
+
+**What to expect.** One run per condition is a small sample. In our experiments production Codex missed a buried allergy on about 1 single task in 20 (19 of 20 solved, against 20 of 20 with the proxy), and strong models sometimes make no mistake at all. The gap is clearer over long sessions, where production Codex solved 42 of 48 subtasks and the proxy 48 of 48 (see Main results). Use `--repeats` to see more of the effect, and compare the tool call counts as well as the answers. The proxy runs usually need fewer calls.
+
+### Without Codex or any credentials
+
+```
 python -m ehr.demo
 ```
 
-`ehr.demo` runs a scripted agent on a synthetic chart through the real MCP server, twice. In the first run a simulated harness truncates long tool results, as production Codex does. In the second the output proxy stores them and the agent searches. Both runs are graded on the final record:
-
-```
-== Harness truncates long results (simulated)
-  allergic patients caught: 0 of 3
-  patients ordered correctly: 5 of 8   (task graded exact match: no; 26 tool calls)
-
-== Lossless output proxy + search
-  allergic patients caught: 3 of 3
-  patients ordered correctly: 8 of 8   (task graded exact match: yes; 34 tool calls)
-```
-
-The agent is a fixed script, not a language model, so this shows the mechanism, not the measured results. Add `--verbose` to see every tool call.
+A scripted agent (a fixed script, not a language model) works through the same kind of chart twice, once with simulated truncation and once with the proxy. This shows the mechanism in under a second, but it does not measure any real model.
 
 More offline checks:
 
 ```
 python -m ehr.ledger_demo     # an action log (list_my_actions) through the MCP server
 python -m ehr.search_eval     # how well each proxy search method finds a buried, reworded allergy
-python -m pytest              # 150+ tests, all without data or keys
+python -m pytest              # 160+ tests, all without data or keys
 ```
 
 ## Reproducing the experiments
