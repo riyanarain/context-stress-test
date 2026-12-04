@@ -53,7 +53,7 @@ python -m ehr.codex_demo --conditions proxy # run one condition
 python -m ehr.codex_demo --dry-run          # print the exact Codex commands and exit
 ```
 
-**What to expect.** One run per condition is a small sample. In our experiments production Codex missed a buried allergy on about 1 single task in 20 (19 of 20 solved, against 20 of 20 with the proxy), and strong models sometimes make no mistake at all. The gap is clearer over long sessions, where production Codex solved 42 of 48 subtasks and the proxy 48 of 48 (see Main results). Use `--repeats` to see more of the effect, and compare the tool call counts as well as the answers. The proxy runs usually need fewer calls.
+**What to expect.** One run per condition is a small sample. In our experiments production Codex missed a buried allergy on about 1 single task in 20 (19 of 20 solved, against 20 of 20 with the proxy), and strong models sometimes make no mistake at all. The gap is clearer over long sessions, where production Codex solved 42 of 48 subtasks and the proxy 48 of 48 (see Main results). Use `--repeats` to see more of the effect. The demo shows the full pipeline (Codex, the EHR server, the proxy tools, grading); it is not a statistical test, and a single run can come out equal or even favor stock Codex on tool calls (in one test run the proxy condition used 34 calls against 26).
 
 ### Without Codex or any credentials
 
