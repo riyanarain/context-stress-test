@@ -50,3 +50,21 @@ def test_outcome_grades_final_state(tmp_path):
     assert r["wrong"] == [allergic[0]] and not r["exact"] and r["finished"] and r["searches"] == 1
     missing = outcome(task, tmp_path / "nope.json")  # Codex never started the server
     assert missing["correct"] < missing["patients"] and not missing["finished"]
+
+
+def test_single_task_is_ephemeral_and_resume_is_not(tmp_path):
+    first = codex_command(tmp_path / "t.json", tmp_path / "s.json", tmp_path, [], "P", None, 48000, "codex", keep_session=True)
+    assert "--ephemeral" not in first
+    more = codex_command(tmp_path / "t.json", tmp_path / "s.json", tmp_path, [], "P2", None, 48000, "codex", resume="SID")
+    assert more[:3] == ["codex", "exec", "resume"] and more[-2:] == ["SID", "P2"] and "--ephemeral" not in more
+    assert "-C" not in more and "-s" not in more  # resume does not accept them; cwd and -c are used instead
+    assert 'sandbox_mode="read-only"' in more
+
+
+def test_marathon_task_and_thread_id(tmp_path):
+    from ehr.codex_demo import marathon_task, thread_id
+    m = marathon_task(4)
+    assert len(m["subtasks"]) == 4 and len(m["follow_ups"]) == 3 and m["session_rules"] is not None
+    log = tmp_path / "a.jsonl"
+    log.write_text('not json\n{"type":"thread.started","thread_id":"abc-123"}\n{"type":"turn.started"}\n')
+    assert thread_id(log) == "abc-123" and thread_id(tmp_path / "missing.jsonl") is None

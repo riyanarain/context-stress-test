@@ -8,7 +8,7 @@ CS 224V project by Brooke Ballhaus and Riya Narain. We study how much of product
 
 Results are summarized in README.md and `reports/results_overall.md`. Update `reports/headtohead_results.md` when new runs finish.
 
-To try the main result, run `python -m ehr.codex_demo` (real Codex, with and without the proxy; needs the Codex CLI and a login). With no credentials, `python -m ehr.demo` runs a scripted agent in under a second.
+To try the main result, run `python -m ehr.codex_demo` (real Codex, with and without the proxy; needs the Codex CLI and a login; add `--marathon` for the 16-task session). With no credentials, `python -m ehr.demo` runs a scripted agent in under a second.
 
 All patient data in this repo is synthetic. Do not add real patient data.
 
@@ -62,7 +62,7 @@ ehr/                  agentic mock EHR (sandbox)
   generate.py         CLI: build task files
   oracle.py           cheating solver that reads hidden state (pipeline checks only)
   ledger.py           list_my_actions: automatic action log with evidence links (--ledger)
-  codex_demo.py       demo: real Codex on a level-4 task, stock vs behind the proxy (start here)
+  codex_demo.py       demo: real Codex on a level-4 task or a 16-task marathon, stock vs behind the proxy (start here)
   demo.py             offline demo with a scripted agent (no model, no credentials)
   ledger_demo.py      offline scripted demo of list_my_actions
   ledger_replay.py    replay a logged run's calls with ledger v2 options, offline
