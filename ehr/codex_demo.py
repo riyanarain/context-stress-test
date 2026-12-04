@@ -19,7 +19,7 @@ Two sizes:
   --marathon  one long session of 16 tasks (80 patients, three session notes given once, early, that
               change later tasks), with a 48K context window so Codex must compact its context several
               times. This is the setting where production Codex missed subtasks in our experiments.
-              About 10 to 20 minutes with both conditions running in parallel.
+              About 8 minutes with both conditions running in parallel.
 
 Requirements: the Codex CLI (`npm install -g @openai/codex` or `brew install codex`), signed in
 (`codex login`, a ChatGPT plan or an API key).
