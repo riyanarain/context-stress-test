@@ -77,6 +77,8 @@ SERVER_VARIANTS = {
     "proxy3-digest": _PROXY2 + ["--proxy-search", "concept", "--proxy-synonyms", "--proxy-digest"],
     # proxy3 plus patient labels: a patient ID filter scopes the search, and results name each handle's patient.
     "proxy3p": _PROXY2 + ["--proxy-search", "concept", "--proxy-synonyms", "--proxy-patient-labels"],
+    # bm25 + synonyms with patient labels: proxy3p with only the search method changed (no concept table).
+    "proxy2-bm25-syn-p": _PROXY2 + ["--proxy-search", "bm25", "--proxy-synonyms", "--proxy-patient-labels"],
     "ledger": ["--ledger"],  # automatic action log with evidence links (ehr/ledger.py)
     # Ledger v2 (reports/ledger_v2.md): the server pushes short records into results the agent reads anyway.
     "ledger-push": ["--ledger", "--ledger-push"],  # earlier actions on a patient, shown when it is read again

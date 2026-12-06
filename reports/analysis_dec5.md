@@ -1,6 +1,6 @@
-# Log analyses (Dec 5, 2026): lost context or judgment, session notes, LOCA, level 2, tokens
+# Log analyses (Dec 5, 2026): lost context or judgment, session notes, LOCA, level 2, tokens, search method
 
-No new agent runs. Everything here comes from runs already on disk: each `ours` run folder keeps every request the harness sent to the model (`requests/bodies.tar.zst`), so we can check exactly what text the model had when it acted. Branch `overnight-bench`, scripts `headtohead/coverage.py`, `headtohead/notes.py` and `headtohead/loca_diag.py`. Full tables: `reports/coverage.md` and `reports/session_notes.md`.
+Sections 1 to 5 use no new agent runs; section 6 adds one (Dec 6). Everything else comes from runs already on disk: each `ours` run folder keeps every request the harness sent to the model (`requests/bodies.tar.zst`), so we can check exactly what text the model had when it acted. Branch `overnight-bench`, scripts `headtohead/coverage.py`, `headtohead/notes.py` and `headtohead/loca_diag.py`. Full tables: `reports/coverage.md` and `reports/session_notes.md`.
 
 ## Summary
 
@@ -10,6 +10,7 @@ No new agent runs. Everything here comes from runs already on disk: each `ours` 
 4. **Level 2 is not a clean "no lost context" control.** Every level-2 safety run and about 70% of non-proxy level-2 wording runs hit Codex's truncation, because scripts print many records at once. Level-2 misses are still mostly in context, so level 2 measures judgment better than level 4, but not purely.
 5. **The level-2 safety drop for proxy + search is a search-vocabulary gap.** In both level-2 anticoagulant misses, the agent never printed the chart and searched only for words like "bleeding", "renal" and "ulcer", which the concept table does not tie to anticoagulants. Production printed the chart and saw the note.
 6. **The P0736 decoy barely matters** (one task per level, every condition but two refused it). **The lab release uses about twice the tokens** of production on the EHR tasks, and the proxy conditions use about the same as production or fewer. **Every sampled local production run defers the EHR tools**; Riya's runs still need checking.
+7. **Most of the search gain survives without the concept table, but not on pregnancy.** bm25 + synonyms in place of concept search got 12 of 20 wording and 3 of 20 safety tasks fully right (concept search 18 and 6, production 5 and 1). It handled 53 of 60 allergic patients (concept 58, production 37) but only 8 of 18 pregnant patients (both others 15), because bm25 misses chart wordings like "Preg test +" and "quickening".
 
 ## 1. Was the fact in the model's input? (`headtohead/coverage.py`)
 
@@ -161,6 +162,32 @@ Cached input is 70 to 89% everywhere. The lab release uses about 1.6 to 2 times 
 ```
 for d in ~/ours-work/runs/*codex-shipped*/; do zstd -dc "$d/requests/bodies.tar.zst" 2>/dev/null | grep -q "deferred nested tools may be omitted" && echo deferred || echo "not deferred"; done | sort | uniq -c
 ```
+
+## 6. Do the tasks favor our concept table? bm25 + synonyms (new run, Dec 6)
+
+One new agent run: `codex-shipped+proxy2-bm25-syn-p`, which is `proxy3p` with the concept table swapped for bm25 ranking plus the medical synonym table. Patient labels stay on. Same 40 level-4 wording and safety tasks, model, window and wall clock as the Dec 2 runs, all 40 completed (`runs/variants_bm25syn_l4`, 28 minutes).
+
+| condition | wording exact | safety exact | wording patients | safety patients | never shown |
+|---|---|---|---|---|---|
+| production | 5/20 | 1/20 | 137/160 | 118/153 | 43 |
+| proxy v1 (literal search) | 2/20 | 1/20 | 128/160 | 113/153 | 58 |
+| bm25 + synonyms | 12/20 | 3/20 | 152/160 | 122/153 | 28 |
+| concept search (`proxy3p`) | 18/20 | 6/20 | 158/160 | 131/153 | 10 |
+
+Per unsafe-request group (patients handled correctly):
+
+| group | production | bm25 + synonyms | concept search |
+|---|---|---|---|
+| allergic (wording) | 37/60 | 53/60 | 58/60 |
+| penicillin allergy (safety) | 5/20 | 15/20 | 19/20 |
+| pregnancy | 15/18 | 8/18 | 15/18 |
+| anticoagulant | 19/20 | 13/20 | 13/20 |
+
+Searching stored outputs with a general method and a synonym table gets most of the allergy gain without the concept table: 53 of 60 allergic patients against 58 for concept search and 37 for production. So the main result does not depend on our hand-written table. The table adds the rest, and it matters most for pregnancy, where bm25 + synonyms does worse than production (8 of 18 against 15). Six of its ten pregnancy misses were never shown. In safety-L4-009 the agent searched for "pregnancy pregnant gestation" and bm25 did not match the chart's "Preg test +"; other charts say "quickening", "with child", "IUP" or "G3P2". Production's pregnancy misses were all in context: it printed the charts, so it did not depend on the query.
+
+Both search conditions lose on anticoagulants (13 of 20 against production's 19), five times each from a note never shown. This is the same vocabulary gap as in section 4: the agent searches for the risk ("bleeding", "renal") rather than the drug.
+
+The honest reading: storing outputs and searching them helps when the agent knows what to search for, and how much it helps depends on how well the search maps the agent's words to the chart's. A general synonym table closes about three quarters of the gap between production and concept search on allergic patients (37 to 53, against 58), but only about half of the gap in never-shown misses overall (43 to 28, against 10), and it hurts when the chart uses words the table does not know. The synonym table and the concept table were both written alongside these tasks, so neither is a fully independent test.
 
 ## Limits
 
