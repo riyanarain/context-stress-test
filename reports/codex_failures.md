@@ -1,8 +1,8 @@
 # Where production Codex breaks on CHI-Bench, and what to fix
 
-Source: 250 public CHI-Bench leaderboard trials of production Codex (gpt-5.5 on prior authorization, and gpt-5.6 sol, terra, and luna on all three domains; one trial per task each). The numbers come from `python -m chibench.codex_failures` (full tables in [codex_failures_data.md](codex_failures_data.md)). The example cases come from reading failed traces next to passing traces of the same task.
+Source: 225 public CHI-Bench leaderboard trials of stock Codex (gpt-5.6 sol, terra, and luna on all three domains; one trial per task each; Codex CLI 0.145). Leaderboard entries from outside teams whose agents are built on Codex with their own added guidance are left out, because they are not production Codex. An earlier version of this report also counted one such entry (25 gpt-5.5 prior-authorization trials). The numbers come from `python -m chibench.codex_failures` (full tables in [codex_failures_data.md](codex_failures_data.md)). The example cases come from reading failed traces next to passing traces of the same task.
 
-Production Codex passed 22% of these trials: 66 of 100 failed in provider prior authorization, 59 of 75 in payer review, and 69 of 75 in care management. Most failures are partial. A trial passes only if every check passes.
+Production Codex passed 17% of these trials: 58 of 75 failed in provider prior authorization, 59 of 75 in payer review, and 69 of 75 in care management. Most failures are partial. A trial passes only if every check passes.
 
 ## Failure categories
 
@@ -10,11 +10,11 @@ Share of failed trials with at least one failed check in each category:
 
 | Category | Provider PA | Payer review | Care management | Likely context-related |
 |---|---|---|---|---|
-| 1. Wrong decision | 74% | 71% | 16% | Often |
-| 2. Workflow left incomplete, or done but not recorded | 61% | 71% | 16% | Sometimes |
-| 3. Wrong field in the record | 62% | 0% | 17% | Often |
+| 1. Wrong decision | 72% | 71% | 16% | Often |
+| 2. Workflow left incomplete, or done but not recorded | 59% | 71% | 16% | Sometimes |
+| 3. Wrong field in the record | 66% | 0% | 17% | Often |
 | 4. Weak rationale or evidence | 12% | 85% | 0% | Sometimes |
-| 5. Inconsistent across stages | 20% | 0% | 71% | Yes |
+| 5. Inconsistent across stages | 19% | 0% | 71% | Yes |
 | 6. Weak patient or peer communication | 0% | 14% | 94% | Rarely |
 
 1. Wrong decision. Codex reaches the wrong outcome on the policy question. In provider tasks it often submits a request that policy says should be closed without submission, or the reverse. Example: pa_t030 (gpt-5.6-terra) submitted a cheilectomy request; passing agents closed the case. In payer review it approves what should be denied or the reverse. Example: pa_t028 (terra) approved a sleep study that passing agents did not.
@@ -26,14 +26,14 @@ Share of failed trials with at least one failed check in each category:
 
 ## The context evidence
 
-- Codex truncated at least one tool output in 224 of 250 trials, hiding a median of about 61,000 tokens per trial. The most often truncated sources are handbook policy pages (157 trials), care-management charts (70), patient charts (60), and intake queues (52).
+- Codex truncated at least one tool output in 224 of 225 trials, hiding a median of about 61,000 tokens per trial. The most often truncated sources are handbook policy pages (157 trials), care-management charts (70), patient charts (60), and intake queues (52).
 - Of 653 truncated outputs, only 55% were followed by another access of the same source. In the other 45%, Codex went on with only the part it saw.
 - Within the same task, comparing Codex models:
-  - trials where clinical evidence was truncated (charts, review data, intake case, case documents) passed 29 points less often (31 tasks)
-  - trials with over 50,000 tokens hidden passed 20 points less often (59 tasks)
+  - trials where clinical evidence was truncated (charts, review data, intake case, case documents) passed 14 points less often (18 tasks)
+  - trials with over 50,000 tokens hidden passed 9 points less often (45 tasks)
   - among trials with truncation, those that went back for every truncated source passed 12 points more often (45 tasks)
 
-This is correlational: different Codex models are mixed together, and only one trial per task per model is public. But it points the same way across every cut. Codex makes decisions on evidence it never fully saw, and it often does not go back for the rest.
+This is correlational: different Codex models are mixed together, only one trial per task per model is public, and with truncation in all but one trial there is no untruncated baseline. The cuts point the same way, but the differences are modest. Codex makes decisions on evidence it never fully saw, and it often does not go back for the rest.
 
 ## Proposed fixes
 

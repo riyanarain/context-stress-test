@@ -21,8 +21,9 @@ from pathlib import Path
 
 from chibench.trajectory import load_trial
 
+# Stock Codex only. The gpt-5.5 prior-authorization entry (2026-06-09-pa-codex-agent-gpt-5-5) is a
+# third-party agent built on Codex with added operating guidance, so it is not production Codex.
 PRODUCTION_CODEX = [
-    "2026-06-09-pa-codex-agent-gpt-5-5",
     "2026-07-24-gpt-5-6-sol-codex",
     "2026-07-24-gpt-5-6-terra-codex",
     "2026-07-24-gpt-5-6-luna-codex",

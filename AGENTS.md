@@ -12,7 +12,7 @@ To try the main result, run `python -m ehr.codex_demo` (real Codex, with and wit
 
 All patient data in this repo is synthetic. Do not add real patient data.
 
-## CHI-Bench (main testbed)
+## CHI-Bench (public-trace analysis)
 
 ```
 chibench/
@@ -52,12 +52,12 @@ Audit signals (see `chibench/audit.py`): truncated tool outputs and tokens hidde
 ## Layout
 
 ```
-chibench/             CHI-Bench setup, run configs, trace audit (main testbed; see above)
+chibench/             CHI-Bench setup, run configs, trace audit (see above)
 reports/              generated analysis reports (committed)
 ehr/                  agentic mock EHR (sandbox)
   records.py          loads Synthea CSVs into structured patient records; TODAY = 2021-12-01
   env.py              EHREnv: tools, state, mid-task events, write actions
-  families.py         the 4 task families and their 3 difficulty levels
+  families.py         the 4 task families and their difficulty levels (0 to 4)
   grade.py            task rules and final-state grading
   generate.py         CLI: build task files
   oracle.py           cheating solver that reads hidden state (pipeline checks only)

@@ -4,7 +4,7 @@ CS 224V, Riya Narain and Brooke Ballhaus. This page collects every result in one
 
 ## Summary
 
-1. **Lost context explains a real but minority share of production Codex's CHI-Bench failures.** Codex passed 22% of 250 public trials. 59% of failed trials had evidence or policy text cut off and never retrieved. A fix that only restores lost output could address at most about 55% of failures, realistically about 10%.
+1. **Lost context explains a real but minority share of production Codex's CHI-Bench failures.** Codex passed 17% of 225 public stock-Codex trials. 61% of failed trials had evidence or policy text cut off and never retrieved. A fix that only restores lost output could address at most about 57% of failures, realistically about 5%.
 2. **On our mock EHR, the buried-fact misses are lost context, and we can show it request by request.** In 285 of 305 missed allergy decisions, the note never reached the model's input.
 3. **A lossless output proxy at the tool server fixes those misses, and it replicates.** Over three rounds, the proxy with patient labels (`proxy3p`) missed 2 of 144 marathon subtasks and 0 of 60 single tasks. Production missed 14 and 3. The proxy used about 31 tool calls per single task against production's 45.
 4. **Patient labels matter.** Proxy v1 looked perfect in round 1 (48 of 48, 20 of 20) but scored 18 of 20 on single tasks in both reruns. In all four misses the search found the allergy note and Codex did not connect the hit to the right patient. `proxy3p` labels every hit with the patient and made no such error.
@@ -14,7 +14,7 @@ CS 224V, Riya Narain and Brooke Ballhaus. This page collects every result in one
 
 ## Setup
 
-- **CHI-Bench analysis:** 250 public leaderboard trials of production Codex, plus 1,375 trials across harnesses. We could not run CHI-Bench ourselves.
+- **CHI-Bench analysis:** 225 public leaderboard trials of stock Codex (third-party agents built on Codex are left out), plus a cross-harness snapshot. We could not run CHI-Bench ourselves.
 - **Mock EHR:** synthetic Synthea patients served to Codex as an MCP tool server, graded on the final state of the record. Level 4: each chart read is about 28K tokens in a 48K window, so production Codex truncates the middle. Distance tasks bury a penicillin allergy mid-chart. Marathons put 16, 32 or 48 tasks in one session with session notes that change later tasks.
 - **Agent:** Codex 0.159, launched by a runner that sets the model, context window and MCP server. Main model gpt-6-luna; second model gpt-5.6-terra.
 - **Standard sets:** three 16-task marathons (48 subtasks) and 20 level-4 single tasks.
