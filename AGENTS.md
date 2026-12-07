@@ -4,11 +4,11 @@ Guide for coding agents (and people) working in this repo. Read this first.
 
 ## What this project is
 
-CS 224V project by Brooke Ballhaus and Riya Narain. We study how much of production Codex's failure on long-horizon healthcare work comes from lost context, and whether managing context at the tool layer or with a prompt fix helps. Part one analyzes public CHI-Bench traces (`chibench/`, `reports/codex_failures.md`). Part two runs controlled comparisons on our agentic mock EHR (`ehr/`, `headtohead/`, `reports/headtohead_results.md`). Running CHI-Bench itself needs Anthropic and OpenAI API keys, which the project did not have.
+CS 224V project by Brooke Ballhaus and Riya Narain. We study how much of production Codex's failure on long-horizon healthcare work comes from lost context, and whether managing context at the tool layer or with a prompt fix helps. Part one analyzes public CHI-Bench traces (`chibench/`, `reports/codex_failures.md`). Part two runs controlled comparisons on our agentic mock EHR (`ehr/`, `headtohead/`, `reports/headtohead_results.md`). Running CHI-Bench itself needs its gated handbook dataset on Hugging Face. We requested access and never received it, so the project did not run CHI-Bench.
 
 Results are summarized in README.md and `reports/results_overall.md`. Update `reports/headtohead_results.md` when new runs finish.
 
-To try the main result, run `python -m ehr.codex_demo` (real Codex, with and without the proxy; needs the Codex CLI and a login; add `--marathon` for the 16-task session). With no credentials, `python -m ehr.demo` runs a scripted agent in under a second.
+To try the main result, run `python -m ehr.codex_demo` (real Codex, with and without the proxy; needs the Codex CLI and a login; add `--show-calls` to print each tool call, or `--marathon` for the 16-task session). With no credentials, `python -m ehr.demo` runs a scripted agent in under a second.
 
 All patient data in this repo is synthetic. Do not add real patient data.
 

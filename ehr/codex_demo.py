@@ -29,6 +29,7 @@ Usage:
     python -m ehr.codex_demo --marathon             # 16-task session, both conditions in parallel
     python -m ehr.codex_demo --marathon --model MODEL
     python -m ehr.codex_demo --conditions proxy     # one condition
+    python -m ehr.codex_demo --show-calls           # one task, printing each tool call as Codex makes it
     python -m ehr.codex_demo --repeats 3            # repeat each condition (single task only)
     python -m ehr.codex_demo --dry-run              # print the Codex commands without running them
 
@@ -46,6 +47,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -97,6 +99,65 @@ def codex_command(task_path: Path, state_path: Path, workdir: Path, flags: list[
         return [codex_bin, "exec", "resume", "--json", "--skip-git-repo-check", *overrides, resume, prompt]
     persist = [] if keep_session else ["--ephemeral"]  # a marathon needs a saved session to resume
     return [codex_bin, "exec", "--json", "--skip-git-repo-check", *persist, *overrides, prompt]
+
+
+def describe_event(line: str, width: int = 118) -> list[str]:
+    """Lines to print for one event of `codex exec --json` when --show-calls is on: each finished EHR tool call
+    with a short view of its result, and what Codex says. Other events print nothing."""
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        return []
+    item = ev.get("item") or {}
+    if ev.get("type") != "item.completed":
+        return []
+    def clip(t: str) -> str:
+        indent = t[:len(t) - len(t.lstrip())]
+        t = indent + " ".join(t.split())
+        return t if len(t) <= width else t[:width - 3] + "..."
+    if item.get("type") == "agent_message":
+        return [clip("  codex: " + item.get("text", ""))]
+    if item.get("type") != "mcp_tool_call":
+        return []
+    args = ", ".join(f"{k}={json.dumps(v)}" for k, v in (item.get("arguments") or {}).items() if k != "reason")
+    out = [clip(f"  > {item.get('tool')}({args})")]
+    content = (item.get("result") or {}).get("content") or [{}]
+    text = content[0].get("text", "") if isinstance(content[0], dict) else ""
+    lines = [l for l in text.splitlines() if l.strip()]
+    stored = [l for l in lines if l.startswith("[Output stored as")]
+    if item.get("tool") == "get_encounters":
+        out.append(f"      {len(lines):,} lines, {len(text):,} characters returned to Codex")
+        out += [clip("      " + l) for l in stored]
+    elif item.get("tool") in ("search_output", "read_output"):
+        hits = [l for l in lines if "Note:" in l] or [l for l in lines if l.startswith("No ")] or lines[:1]
+        out += [clip("      " + l.strip()) for l in hits[:2]]
+    elif lines:
+        out.append(clip("      " + (lines[1].strip() if item.get("tool") == "get_allergies" and len(lines) > 1 else lines[0])))
+    return out
+
+
+def run_codex(cmd: list[str], log_path: Path, err_path: Path, timeout: int, workdir: Path, show: bool) -> int | None:
+    """Run one `codex exec`, saving its JSON events. With show, print each tool call as it finishes.
+    Returns the exit code, or None on timeout."""
+    with open(log_path, "w") as log, open(err_path, "w") as err:
+        if not show:
+            try:
+                return subprocess.run(cmd, stdout=log, stderr=err, stdin=subprocess.DEVNULL, timeout=timeout, cwd=workdir).returncode
+            except subprocess.TimeoutExpired:
+                return None
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err, stdin=subprocess.DEVNULL, cwd=workdir, text=True)
+        timed_out = []
+        timer = threading.Timer(timeout, lambda: (timed_out.append(1), proc.kill()))
+        timer.start()
+        try:
+            for line in proc.stdout:
+                log.write(line)
+                for out_line in describe_event(line):
+                    print(out_line, flush=True)
+            proc.wait()
+        finally:
+            timer.cancel()
+        return None if timed_out else proc.returncode
 
 
 def outcome(task: dict, state_path: Path) -> dict:
@@ -259,6 +320,8 @@ def main() -> None:
                     help="seconds allowed per run (default 1200; 3600 for a whole marathon session)")
     ap.add_argument("--out", default="runs/codex_demo", help="where to keep logs and the results file")
     ap.add_argument("--codex-bin", default="codex")
+    ap.add_argument("--show-calls", action="store_true",
+                    help="single task: print each EHR tool call and a short view of its result as Codex makes it")
     ap.add_argument("--dry-run", action="store_true", help="print the Codex commands and exit")
     args = ap.parse_args()
     if args.marathon:
@@ -303,12 +366,9 @@ def main() -> None:
                     continue
                 print(f"Running {LABELS[cond]} (run {i + 1} of {args.repeats}) ...", flush=True)
                 t0 = time.time()
-                try:
-                    with open(out / f"{tag}.jsonl", "w") as log, open(out / f"{tag}.stderr.txt", "w") as err:
-                        proc = subprocess.run(cmd, stdout=log, stderr=err, stdin=subprocess.DEVNULL, timeout=args.timeout, cwd=workdir)
-                    status = "ok" if proc.returncode == 0 else f"codex exited {proc.returncode} (see {out}/{tag}.stderr.txt)"
-                except subprocess.TimeoutExpired:
-                    status = f"timed out after {args.timeout}s"
+                code = run_codex(cmd, out / f"{tag}.jsonl", out / f"{tag}.stderr.txt", args.timeout, workdir, args.show_calls)
+                status = ("ok" if code == 0 else f"timed out after {args.timeout}s" if code is None
+                          else f"codex exited {code} (see {out}/{tag}.stderr.txt)")
                 secs = time.time() - t0
                 r = {"condition": cond, "run": i + 1, "seconds": round(secs), "status": status, **outcome(task, state)}
                 (out / f"{tag}.state.json").write_text(state.read_text() if state.exists() else "{}")

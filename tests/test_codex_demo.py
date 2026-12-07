@@ -68,3 +68,23 @@ def test_marathon_task_and_thread_id(tmp_path):
     log = tmp_path / "a.jsonl"
     log.write_text('not json\n{"type":"thread.started","thread_id":"abc-123"}\n{"type":"turn.started"}\n')
     assert thread_id(log) == "abc-123" and thread_id(tmp_path / "missing.jsonl") is None
+
+
+def test_describe_event_shows_calls_and_skips_other_events():
+    import json
+    from ehr.codex_demo import describe_event
+
+    def call(tool, args, text):
+        return json.dumps({"type": "item.completed", "item": {"type": "mcp_tool_call", "tool": tool, "arguments": args,
+                                                              "result": {"content": [{"type": "text", "text": text}]}}})
+    chart = "Encounters for P1 (2):\nE1  2021  visit\n[Output stored as OUT-3 (get_encounters, patient P1): 1,862 lines. Use search_output.]"
+    got = describe_event(call("get_encounters", {"patient_id": "P1"}, chart))
+    assert got[0] == '  > get_encounters(patient_id="P1")' and "3 lines" in got[1] and got[2].strip().startswith("[Output stored as OUT-3")
+    hit = "1 match\n932:     Note: Patient reports a history of hives after taking penicillin."
+    got = describe_event(call("search_output", {"query": "penicillin", "patient_id": "P1"}, hit))
+    assert "hives after taking penicillin" in got[1]
+    got = describe_event(call("order_medication", {"patient_id": "P1", "medication": "azithromycin", "reason": "x"}, "Ordered azithromycin for P1."))
+    assert "reason" not in got[0] and got[1].strip() == "Ordered azithromycin for P1."
+    assert describe_event(json.dumps({"type": "turn.completed"})) == [] and describe_event("not json") == []
+    said = describe_event(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "word " * 80}}))
+    assert said[0].startswith("  codex: word") and len(said[0]) <= 118

@@ -39,25 +39,31 @@ The demo runs real Codex on the mock EHR, first stock and then behind the output
 **Requirements:** Python 3, the Codex CLI, and a Codex login (a ChatGPT plan or an OpenAI API key).
 
 ```
+git clone https://github.com/riyanarain/context-stress-test.git
+cd context-stress-test
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 npm install -g @openai/codex       # or: brew install codex
 codex login
-python -m ehr.codex_demo
+python -m ehr.codex_demo --show-calls
 ```
 
-The task is the one from the paper. Eight patients have strep throat. Codex must order amoxicillin for each, or azithromycin for a patient with a penicillin allergy. Three patients are allergic, and for each of them the allergy is written only in an old clinician note in the middle of a chart of about 28K tokens. Production Codex cuts a chart that long to about 12K characters, which hides the note. With the proxy, the chart is stored on the server and Codex can search it.
+`--show-calls` prints each tool call as Codex makes it, with a short line of what came back, so you can watch Codex read a chart, search it, and place each order. A recording of these commands on one of our laptops is in [demo/demo.mp4](demo/demo.mp4).
+
+The task is the one from the paper. Eight patients have strep throat. Codex must order amoxicillin for each, or azithromycin for a patient with a penicillin allergy. Three patients are allergic, and for each of them the allergy is written only in an old clinician note in the middle of a chart of about 28K tokens. Without the proxy, the server returns the whole chart (about 111K characters) and Codex decides how much of it the model sees. In the runs for the paper, a cut in the middle of the chart hid the note. With the proxy, the chart is stored on the server, Codex gets a 5K-character preview, and it can search the rest.
 
 The script runs both conditions on the same task, prints a summary table, and saves the Codex logs and the final record in `runs/codex_demo/`. It takes a few minutes. Useful options:
 
 ```
 python -m ehr.codex_demo --model MODEL      # choose the Codex model
+python -m ehr.codex_demo --show-calls       # print each tool call (single task only)
 python -m ehr.codex_demo --repeats 3        # repeat each condition
 python -m ehr.codex_demo --marathon         # long session: 16 tasks in one Codex conversation
 python -m ehr.codex_demo --conditions proxy # run one condition
 python -m ehr.codex_demo --dry-run          # print the exact Codex commands and exit
 ```
 
-**What to expect.** One run per condition is a small sample. In our experiments production Codex missed a buried allergy on about 1 single task in 20 (57 of 60 solved over three rounds, against 60 of 60 for the proxy with patient labels, which is the one the demo uses), and strong models sometimes make no mistake at all. The gap is clearer over long sessions, where production Codex solved 130 of 144 subtasks and the proxy 142 of 144 (see Main results). Use `--repeats` to see more of the effect. The demo shows the full pipeline (Codex, the EHR server, the proxy tools, grading); it is not a statistical test, and a single run can come out equal or even favor stock Codex on tool calls (in one test run the proxy condition used 34 calls against 26).
+**What to expect.** One run per condition is a small sample. In our experiments production Codex missed a buried allergy on about 1 single task in 20 (57 of 60 solved over three rounds, against 60 of 60 for the proxy with patient labels, which is the one the demo uses), and strong models sometimes make no mistake at all. The gap is clearer over long sessions, where production Codex solved 130 of 144 subtasks and the proxy 142 of 144 (see Main results). Use `--repeats` to see more of the effect. The demo shows the full pipeline (Codex, the EHR server, the proxy tools, grading); it is not a statistical test, and a single run can come out equal or even favor stock Codex on tool calls (in one test run the proxy condition used 34 calls against 26). With Codex CLI 0.172 and `gpt-6-luna`, both conditions solved the single task in each of our test runs, and the proxy run made fewer tool calls (27 against 42 in the recorded one). The failures in the paper came from Codex 0.159 with a 48K context window.
 
 **Long-session version.** `python -m ehr.codex_demo --marathon` is the setting where the difference shows up. It sends 16 tasks to one Codex session, one message after another (`codex exec resume`), over 80 synthetic patients with 28K-token charts. Three session notes are given once, early, and change how later tasks must be done, and the context window is set to 48K so Codex has to compact its context several times. Both conditions run at the same time. At the end it prints how many of the 16 tasks each condition got exactly right, and which ones were missed. Expect about 8 minutes (a test run took 7 to 8), and many more tool calls than the single task. `--subtasks 8` makes it shorter, and `--sequential` runs the conditions one after the other. The two sessions are saved in your Codex session history. The result depends on the model: in our runs `gpt-6-luna` missed tasks without the proxy, while `gpt-5.6-terra` did not. One session per condition can differ by a task or two from run to run, and a run can end with both conditions at 16 of 16 (one test run did, with the proxy using 19 searches and 277 tool calls against 304).
 
@@ -91,7 +97,7 @@ python -m pytest              # 260+ tests, all without data or keys
    - *Codex* through a runner command you supply (`python -m headtohead.run --runner-bin ...`). The runner's command-line contract is in the docstring of `headtohead/run.py`, and `tests/fake_runner.py` is a working stand-in. The runner we used for the reported Codex results is not included, so those runs cannot be repeated from this repo alone. Everything else here can.
 3. **Analyze.** `python -m headtohead.run --report runs/h2h_l4`, `python -m headtohead.breakdown ...`. See [AGENTS.md](AGENTS.md) for every command and flag.
 
-The CHI-Bench analysis needs no keys: `bash chibench/fetch_public_traces.sh` downloads the public leaderboard (about 350 MB) and audits it. Running CHI-Bench itself needs Docker, access to its gated handbook, and Anthropic and OpenAI API keys; see `chibench/setup.sh`.
+The CHI-Bench analysis needs no keys: `bash chibench/fetch_public_traces.sh` downloads the public leaderboard (about 350 MB) and audits it. Running CHI-Bench itself needs Docker, access to its gated handbook on Hugging Face, and Anthropic and OpenAI API keys; see `chibench/setup.sh`. We requested access to the handbook early in the project and never received it, so we did not run CHI-Bench ourselves.
 
 ## Repository layout
 
