@@ -5,7 +5,7 @@ CS 224V, Riya Narain and Brooke Ballhaus. This page collects every result in one
 ## Summary
 
 1. **Lost context explains a real but minority share of production Codex's CHI-Bench failures.** Codex passed 17% of 225 public stock-Codex trials. 61% of failed trials had evidence or policy text cut off and never retrieved. A fix that only restores lost output could address at most about 57% of failures, realistically about 5%.
-2. **On our mock EHR, the buried-fact misses are lost context, and we can show it request by request.** In 285 of 305 missed allergy decisions, the note never reached the model's input.
+2. **On our mock EHR, the buried-fact misses are lost context, and we can show it request by request.** In 308 of 335 missed allergy decisions, the note never reached the model's input.
 3. **A lossless output proxy at the tool server fixes those misses, and it replicates.** Over three rounds, the proxy with patient labels (`proxy3p`) missed 2 of 144 marathon subtasks and 0 of 60 single tasks. Production missed 14 and 3. The proxy used about 31 tool calls per single task against production's 45.
 4. **Patient labels matter.** Proxy v1 looked perfect in round 1 (48 of 48, 20 of 20) but scored 18 of 20 on single tasks in both reruns. In all four misses the search found the allergy note and Codex did not connect the hit to the right patient. `proxy3p` labels every hit with the patient and made no such error.
 5. **Search has to match meaning.** On reworded allergies, concept search got 18 of 20 tasks fully right, against 5 for production and 2 for literal search. BM25 with a synonym table got 12, so most of the gain does not depend on our hand-written concept table.
@@ -53,8 +53,8 @@ CS 224V, Riya Narain and Brooke Ballhaus. This page collects every result in one
 
 For every missed decision we checked whether the deciding note was in any request sent to the model.
 
-- **Buried allergy:** never shown in 285 of 305 misses.
-- **Session note:** in context in 96 of 96 misses.
+- **Buried allergy:** never shown in 308 of 335 misses.
+- **Session note:** in context in 106 of 106 misses.
 
 
 ## Reworded and safety tasks (40 tasks, one run each)
@@ -127,7 +127,7 @@ Production, verify and proxy v1 all scored 48 of 48 on marathons; production and
 - **Distraction hypothesis: ruled out.** The Dec 3 page called it untested. Input size at the booking request does not predict a session-note miss, and conditions with shorter tool results did no better.
 - **"The proxy removes session-note misses": wrong.** That was true on 16-task marathons only. On 32 and 48 tasks the proxy conditions applied the note less often than production.
 - **"Proxy v1 is perfect on the standard tasks": did not replicate on single tasks.** 18 of 20 in both reruns, from the missing patient labels.
-- **"The remaining misses are judgment, not context": now measured.** Session-note misses are in context (96 of 96); allergy misses are not (285 of 305).
+- **"The remaining misses are judgment, not context": now measured.** Session-note misses are in context (106 of 106); allergy misses are not (308 of 335).
 
 ## Limits
 

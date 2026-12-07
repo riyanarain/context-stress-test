@@ -1,5 +1,7 @@
 # CHI-Bench public trajectories: context audit
 
+Note: this cross-harness audit is an earlier snapshot and groups every Codex-based submission under Codex, including two from outside teams whose agents add their own guidance. Its Codex figures (for example the median tokens hidden) therefore differ from [codex_failures.md](codex_failures.md), which uses the 225 stock Codex trials only and is the source for the paper.
+
 1375 trials from 19 leaderboard submissions (cm, pa_provider, pa_um). Duplicate packets dropped: none.
 
 ## Per submission
