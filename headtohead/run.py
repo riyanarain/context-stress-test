@@ -81,6 +81,8 @@ SERVER_VARIANTS = {
     "proxy3-digest": _PROXY2 + ["--proxy-search", "concept", "--proxy-synonyms", "--proxy-digest"],
     # proxy3 plus patient labels: a patient ID filter scopes the search, and results name each handle's patient.
     "proxy3p": _PROXY2 + ["--proxy-search", "concept", "--proxy-synonyms", "--proxy-patient-labels"],
+    # bm25 + synonyms with patient labels: proxy3p with only the search method changed (no concept table).
+    "proxy2-bm25-syn-p": _PROXY2 + ["--proxy-search", "bm25", "--proxy-synonyms", "--proxy-patient-labels"],
     "ledger": ["--ledger"],  # automatic action log with evidence links (ehr/ledger.py)
     # Ledger v2 (reports/ledger_v2.md): the server pushes short records into results the agent reads anyway.
     "ledger-push": ["--ledger", "--ledger-push"],  # earlier actions on a patient, shown when it is read again
@@ -94,11 +96,15 @@ SERVER_VARIANTS = {
 }
 
 
+# Variants of locabench/run_loca.py only: valid condition names, but the EHR runner rejects them (server_args).
+LOCA_VARIANTS = {"findable-loca", "ledger2-loca", "pagedread-loca"}
+
+
 def split_condition(cond: str) -> tuple[str, str | None]:
     """HARNESS or HARNESS+VARIANT[+VARIANT...]; returns the harness and the variants joined by '+'."""
     harness, *variants = cond.split("+")
     for v in variants:
-        if v not in VARIANTS and v not in SERVER_VARIANTS:
+        if v not in VARIANTS and v not in SERVER_VARIANTS and v not in LOCA_VARIANTS:
             raise SystemExit(f"unknown variant {v!r}; known: {sorted(VARIANTS) + sorted(SERVER_VARIANTS)}")
     if len(set(variants)) != len(variants):
         raise SystemExit(f"repeated variant in {cond!r}")
@@ -113,6 +119,8 @@ def condition_variants(cond: str) -> list[str]:
 def server_args(cond: str) -> list[str]:
     """Extra MCP server flags for a condition, from its server variants in order."""
     variants = condition_variants(cond)
+    if LOCA_VARIANTS & set(variants):
+        raise SystemExit(f"{sorted(LOCA_VARIANTS & set(variants))} exist only on LOCA (locabench/run_loca.py): {cond!r}")
     if "findable" in variants and not any(v.startswith(("proxy", "ledger")) for v in variants):
         raise SystemExit(f"findable changes only proxy and ledger tool text; add a proxy or ledger variant in {cond!r}")
     return [a for v in variants for a in SERVER_VARIANTS.get(v, [])]

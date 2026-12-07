@@ -1,114 +1,151 @@
-# Overall results (as of Dec 3, 2026)
+# Overall results (as of Dec 7, 2026)
 
-CS 224V, Riya Narain and Brooke Ballhaus. This page collects every result in the repo in one place and points to the detailed report for each. All agent numbers are one run per task unless noted; a difference of one or two subtasks between conditions is within noise.
+CS 224V, Riya Narain and Brooke Ballhaus. This page collects every result in one place and points to the detailed report for each. It replaces the Dec 3 version. Several claims on that page did not hold up and are corrected here (see "What changed since Dec 3").
 
 ## Summary
 
-1. **Lost context explains a real but minority share of production Codex's CHI-Bench failures.** Codex passed 22% of 250 public trials. 59% of failed trials had evidence or policy text cut off and never retrieved; a fix that only restores lost output could address at most about 55% of failures, realistically about 10% (pass rate from 22% to about 30%).
-2. **The failure we can reproduce is unrecoverable tool output, and making output recoverable fixes it.** On our mock EHR, production Codex missed a penicillin allergy buried in a truncated chart. A lossless output proxy (store long results on the server, give the agent search) removed those misses: 48 of 48 marathon subtasks and 20 of 20 single tasks, at production's cost. A prompt telling the agent to verify did not.
-3. **A context fix only helps if the agent can still find it.** Production Codex looks up its tools by keyword, and after a compaction it can look them up again with a filter that misses the search tool. That caused every buried-allergy miss in our action-log runs. Tool descriptions that contain the words Codex filters on (`findable`) fixed it.
-4. **Search quality matters once facts are worded differently.** On held-out wordings, concept search with synonyms found the buried allergy in 94% of charts (literal search: 4%). With patient labels added, the search-only proxy (`proxy3p`) got 48 of 48 and 20 of 20 on the standard tasks; on reworded allergies it found 17 of 17.
-5. **The remaining misses are judgment, not context.** The one error left in the best conditions is an instruction given early in a session (book diabetes follow-ups as annual wellness visits) that Codex had in context, kept through every compaction, and did not apply. A second model (gpt-5.6-terra) made no buried-allergy or session-note misses at all, so the failures depend on the model.
+1. **Lost context explains a real but minority share of production Codex's CHI-Bench failures.** Codex passed 22% of 250 public trials. 59% of failed trials had evidence or policy text cut off and never retrieved. A fix that only restores lost output could address at most about 55% of failures, realistically about 10%.
+2. **On our mock EHR, the buried-fact misses are lost context, and we can show it request by request.** In 285 of 305 missed allergy decisions, the note never reached the model's input.
+3. **A lossless output proxy at the tool server fixes those misses, and it replicates.** Over three rounds, the proxy with patient labels (`proxy3p`) missed 2 of 144 marathon subtasks and 0 of 60 single tasks. Production missed 14 and 3. The proxy used about 31 tool calls per single task against production's 45.
+4. **Patient labels matter.** Proxy v1 looked perfect in round 1 (48 of 48, 20 of 20) but scored 18 of 20 on single tasks in both reruns. In all four misses the search found the allergy note and Codex did not connect the hit to the right patient. `proxy3p` labels every hit with the patient and made no such error.
+5. **Search has to match meaning.** On reworded allergies, concept search got 18 of 20 tasks fully right, against 5 for production and 2 for literal search. BM25 with a synonym table got 12, so most of the gain does not depend on our hand-written concept table.
+6. **Session notes fade with distance, not with context size, and a reminder fixes it.** The appointment note was in the model's input in every one of 690 cases. Codex applied it 97% of the time in tasks 4 to 10 and 75% in tasks 31 to 48. Restating the notes in each task prompt (about 90 tokens) brought late-session application to 36 of 36, from 23 of 36.
+7. **The proxy has limits, and we measured them.** Search hides facts the agent does not think to ask for (pregnancy, anticoagulants). On LOCA-bench 128K, the proxy's previews broke the JSON that agent scripts parse and cut production's 37 of 60 to 11. A paged-read fix, tested on held-out states with a plan written in advance, recovered 30.
 
 ## Setup
 
-- **CHI-Bench analysis:** 250 public leaderboard trials of production Codex (gpt-5.5 and gpt-5.6 sol, terra, luna), plus 1,375 trials across harnesses. We could not run CHI-Bench ourselves (no API keys).
-- **Mock EHR:** synthetic Synthea patients served to Codex as an MCP tool server, graded on the final state of the record. Level 4: each chart read is about 28K tokens with no paging, in a 48K window, so production Codex truncates the middle. Distance tasks bury a penicillin allergy mid-chart. Marathons put 16 tasks (80 patients) in one session with session notes that change later tasks.
-- **Agent:** production Codex 0.159 (`codex-shipped`), launched by a runner that sets the model, context window and MCP server. Main model gpt-6-luna; second model gpt-5.6-terra.
-- **Standard sets:** three 16-task marathons (A = `ehr_l4_long` 000, B = `ehr_l4_long16` 000 and 001; 48 subtasks) and 20 level-4 single tasks.
+- **CHI-Bench analysis:** 250 public leaderboard trials of production Codex, plus 1,375 trials across harnesses. We could not run CHI-Bench ourselves.
+- **Mock EHR:** synthetic Synthea patients served to Codex as an MCP tool server, graded on the final state of the record. Level 4: each chart read is about 28K tokens in a 48K window, so production Codex truncates the middle. Distance tasks bury a penicillin allergy mid-chart. Marathons put 16, 32 or 48 tasks in one session with session notes that change later tasks.
+- **Agent:** Codex 0.159, launched by a runner that sets the model, context window and MCP server. Main model gpt-6-luna; second model gpt-5.6-terra.
+- **Standard sets:** three 16-task marathons (48 subtasks) and 20 level-4 single tasks.
 
 ## Conditions
 
 | Condition | What it is |
 |---|---|
 | `codex-shipped` | Production Codex, stock |
-| `+verify` | Prompt addition: list required actions, re-read records, re-query truncated output before finishing |
-| `+proxy` | Proxy v1: results over 8,000 characters stored under a handle; `search_output` (literal) and `read_output` |
-| `+ledger` | `list_my_actions`: server-recorded write actions with evidence links |
-| `+findable` | Proxy and ledger tool descriptions that contain the words Codex filters tools on |
-| `+ledger2` | Ledger pushed into results: earlier actions shown on re-read, and a summary at `finish` |
-| `+proxy2-full` | Proxy v2: store every result, search across outputs, bm25 + synonyms + table of contents |
-| `+proxy3` | Proxy v3: concept search (classes match both ways, named drug must match, repeats collapse, possible negatives flagged) |
-| `+proxy3p` | Proxy v3 plus patient labels: a patient ID limits search to that patient; every result names the patient |
+| `+verify` | Prompt addition: list required actions, re-read records, re-query truncated output |
+| `+proxy` | Proxy v1: long results stored under a handle; literal `search_output` and `read_output` |
+| `+proxy3p` | Proxy v3 with patient labels: concept search, every hit names the patient |
+| `+proxy2-bm25-syn-p` | Same as `proxy3p` with BM25 and a synonym table in place of the concept table |
+| `+proxy3p+findable+ledger2` | "All changes": `proxy3p`, findable tool descriptions, and the action ledger |
+| `+proxy3p+pagedread-loca` | `proxy3p` with paged reads that keep JSON whole (LOCA-bench only) |
 
-## Results on the standard tasks (gpt-6-luna, 48K window)
+## Standard tasks, three rounds (gpt-6-luna, 48K window)
 
-| Condition | A 000 | B 000 | B 001 | Marathons (of 48) | Single tasks (of 20) | When |
-|---|---|---|---|---|---|---|
-| `codex-shipped` | | | | 42 | 19 | Nov 29 to 30 |
-| `codex-shipped+verify` | | | | 45 | 17 | Nov 29 to 30 |
-| `codex-shipped+proxy` | | | | **48** | **20** | Nov 29 to 30 |
-| `codex-shipped+proxy+ledger` | 13 | 11 | 16 | 40 | 20 | Dec 1 |
-| `codex-shipped+proxy+findable+ledger2` | 14 | 16 | 16 | 46 | 20 | Dec 1 |
-| `codex-shipped+proxy2-full` | 16 | 14 | paused | 30 of 32 | not run | Dec 1 |
-| `codex-shipped+proxy3` | 16 | 15 | 16 | 47 | 20 | Dec 1 |
-| `codex-shipped+proxy3+findable+ledger2` | 16 | 14 | 15 | 45 | stopped | Dec 1 |
-| `codex-shipped+proxy3p` | 16 | 16 | 16 | **48** | **20** | Dec 1 |
-| `codex-shipped+proxy3p+findable+ledger2` | 15 | 16 | 16 | 47 | 20 | Dec 1 |
+| | Round 1 | Rerun A (Dec 7) | Rerun B (Dec 7) | Total |
+|---|---|---|---|---|
+| **Marathon subtasks** | | | | |
+| Production | 42/48 | 41/48 | 47/48 | 130/144 |
+| Proxy v1 | 48/48 | 48/48 | 47/48 | 143/144 |
+| Proxy v3 with labels | 48/48 | 47/48 | 47/48 | 142/144 |
+| **Single tasks** | | | | |
+| Production | 19/20 | 18/20 | 20/20 | 57/60 |
+| Proxy v1 | 20/20 | 18/20 | 18/20 | 56/60 |
+| Proxy v3 with labels | 20/20 | 20/20 | 20/20 | 60/60 |
 
-Per-marathon numbers for the Nov 29 to 30 runs are in `reports/headtohead_results.md`. Proxy v1 against production on marathons: p = 0.03 (Fisher's exact test, rough because tasks within a marathon are not independent). `codex-shipped+proxy3p` on Dec 1 matched proxy v1 on every task on the same day as the other Dec 1 runs.
+- Marathons, Fisher's exact test against production: proxy v1 p < 0.001, proxy v3 p = 0.003. Rough, because tasks within a marathon are not independent.
+- Production's eight marathon misses in the reruns: four buried-allergy tasks and four appointment tasks.
+- Round 1 for production and proxy v1 ran Nov 29 to 30 on one laptop. Round 1 for proxy v3 ran in early December on the other, where a separate production run that week scored 45/48.
+- Verify prompt (one run): 45/48 and 17/20 at about twice the tool calls.
 
-What the misses were:
+## Why each miss happened (request-level coverage)
 
-- **Production, verify:** buried allergy (amoxicillin ordered) and the diabetes session note.
-- **Plain ledger:** 2 buried-allergy subtasks (4 patients) after Codex lost the search tool following a compaction, 3 session notes, 2 appointment date slips, 1 extra hold.
-- **`findable+ledger2`:** one swapped pair of orders after a correct search, one session note.
-- **`proxy3+findable+ledger2`:** two search bugs (a patient-ID filter that matched nothing; a swapped pair after correct searches), one threshold slip. Patient labels (`proxy3p`) removed both search misses.
-- **`proxy3`, `proxy3p+findable+ledger2`:** one session note each. **`proxy3p`:** none.
+For every missed decision we checked whether the deciding note was in any request sent to the model.
+
+- **Buried allergy:** never shown in 285 of 305 misses.
+- **Session note:** in context in 96 of 96 misses.
+
+
+## Reworded and safety tasks (40 tasks, one run each)
+
+A task counts only if all eight patients are handled correctly.
+
+| Condition | Wording (of 20) | Safety (of 20) | Decisions never shown |
+|---|---|---|---|
+| Production | 5 | 1 | 43 |
+| Proxy v1 (literal search) | 2 | 1 | 58 |
+| BM25 + synonyms | 12 | 3 | 28 |
+| Proxy v3 with labels | 18 | 6 | 10 |
+| All changes | 18 | 8 | 9 |
+
+Safety stays hard for every condition. Search conditions lose on anticoagulants (13 of 20 patients against production's 19) because the agent searches for the risk, not the drug. BM25 does worse than production on pregnancy (8 of 18 against 15) because charts say "G3P2" or "quickening".
+
+## Longer sessions (three runs each)
+
+| Condition | 32 tasks | 48 tasks |
+|---|---|---|
+| Production | 91/96 | 131/144 |
+| Proxy v1 | 95/96 | 131/144 |
+| Proxy v3 with labels | 92/96 | 127/144 |
+| All changes | 92/96 | 137/144 |
+
+Session length alone does not separate the conditions. The misses are mostly the long-range appointment note.
+
+- **Position:** applied 97% in tasks 4 to 10, 94% in 11 to 20, 86% in 21 to 30, 75% in 31 to 48.
+- **Context size does not predict a miss:** 90%, 89% and 91% applied below 20K, at 20 to 30K and at 30 to 40K input tokens.
+- **The proxy did not help:** on long marathons the proxy conditions applied the note in 215 of 252 cases, against 79 of 84 for production (p = 0.04).
+- **What predicts a hit:** the model's own text mentioning wellness visits (98% against 41%), and a compaction summary that restates the note (19 of 19 against 57 of 83 late in a session).
+
+### Reminder ablation (Dec 7)
+
+Same 48-task marathon, with the three session notes restated in every task prompt from task 4 on. Three runs each.
+
+| | Subtasks, no reminder | Subtasks, reminder | Note applied in tasks 31 to 48, no reminder | With reminder |
+|---|---|---|---|---|
+| Production | 131/144 | 138/144 | 14/18 | 18/18 |
+| Proxy v3 with labels | 127/144 | 138/144 | 9/18 | 18/18 |
+
+- Late-session application, both conditions pooled: 36 of 36 against 23 of 36 (p < 0.001).
+- Production applied the note in all 51 affected cases.
+- Proxy v3 has four cases the script marks as misses. None is a forgotten note. Three are task 28, once per run: the inbox listing was 85 lines, the preview showed 46, and Codex did not read the rest, so it missed one request and one late update. Without the reminder it read the rest in all three runs. We do not know why that changed. The fourth is a miscounted 182-day cutoff.
+
+## LOCA-bench 128K (60 held-out examples, gpt-6-luna)
+
+| Condition | Solved (of 60) |
+|---|---|
+| Production | 37 |
+| Proxy v3 with labels | 11 |
+| Proxy v3 + paged read | 30 |
+
+- Proxy against production: −43 points, p = 0.0005. The proxy's previews cut JSON mid-object, and agent scripts failed to parse it (parse errors in 32 of 60 proxy runs).
+- Paged read against proxy: +32 points, p = 0.015.
+- Paged read against production (the primary comparison): −11.7 points, 95% interval −25.0 to +1.7, p = 0.17. The fix does not beat production.
+- State 0 was used to design the fix and is excluded. The analysis plan was written and hashed before the first run.
 
 ## Second model (gpt-5.6-terra)
 
-| Condition | Single tasks (of 20) | Marathons (of 48) |
-|---|---|---|
-| Production | 20 | 48 (625 s per marathon) |
-| Production + verify | 19 | 48 (about 28% more calls) |
-| Production + proxy | 20 | 48 (507 s per marathon, 19% faster than production) |
-
-terra made none of the buried-allergy or session-note misses that gpt-6-luna made. Source: `reports/headtohead_results.md`.
-
-## Reworded and safety tasks (gpt-6-luna, quick version)
-
-Built from the level-4 tasks (`ehr/variants.py`): allergy notes in held-out wordings with hard negatives ("wording"), and requests that are unsafe because of a fact the instructions never mention: pregnancy, an anticoagulant, a penicillin allergy ("safety"). 21 runs, one per task and condition.
-
-| | proxy3 | proxy3-digest |
-|---|---|---|
-| Wording: allergic patients right | **17 of 17** | **17 of 17** |
-| Wording: all patients right | **44 of 44** | **44 of 44** |
-| Safety: all patients right | 21 of 24 | 20 of 24 |
-| Wording marathon subtasks right | **16 of 16** | 15 of 16 |
-| Marathon time | 389 s | 363 s |
-
-On safety the two are too close to rank. Both over-refused at least once (an ibuprofen request refused because of a penicillin allergy). Source: `reports/search_v3.md` section 6.3, `reports/variants_quick_results.md`.
+Production, verify and proxy v1 all scored 48 of 48 on marathons; production and proxy v1 scored 20 of 20 on single tasks. The proxy was 19% faster per marathon. Proxy v3 with labels and all changes also scored 48 of 48. terra made none of the buried-allergy or session-note misses that gpt-6-luna made on 16-task marathons. Source: `reports/headtohead_results.md`.
 
 ## Offline search checks (no agent)
 
-- **Held-out benchmark** (wordings written blind by separate agents, 40 level-4 charts): recall of a buried penicillin allergy was 4% for literal search, 53% for bm25 + synonyms, 94% for concept + synonyms. `reports/search_bench_test.md`.
-- **Replay of Codex's real searches** (173 calls from Dec 1): on one-word queries literal and bm25 found the same (49 of 55); on the phrase queries Codex wrote when told search was ranked, literal found 0 of 16 and bm25 16 of 16. Codex's query style followed the tool description.
-- **Tool lookups:** of 48 lookups Codex made in Dec 1 production runs, 41 returned `search_output`; with `findable` descriptions, 44. The 3 added are the narrow post-compaction lookups before the missed allergy tasks. `reports/ledger_v2.md`.
+- **Held-out wordings** (40 level-4 charts): recall of a buried penicillin allergy was 4% for literal search, 53% for BM25 + synonyms, 94% for concept search. `reports/search_bench_test.md`.
+- **Replay of Codex's real searches** (173 calls): on phrase queries literal search found 0 of 16 and BM25 16 of 16.
 
-## Other findings
+## What changed since Dec 3
 
-- **Session notes survive compaction.** The diabetes note was kept word for word in 56 of 58 compactions (Nov runs) and in every compaction checked on Dec 1, so Codex had the instruction when it missed it. The distraction hypothesis (long outputs crowd out early instructions) is untested.
-- **Tool use.** Proxy conditions used the fewest tool calls: about 30 per single task with proxy3 and proxy3p, against 45 for production and 41 for proxy v1.
+- **Distraction hypothesis: ruled out.** The Dec 3 page called it untested. Input size at the booking request does not predict a session-note miss, and conditions with shorter tool results did no better.
+- **"The proxy removes session-note misses": wrong.** That was true on 16-task marathons only. On 32 and 48 tasks the proxy conditions applied the note less often than production.
+- **"Proxy v1 is perfect on the standard tasks": did not replicate on single tasks.** 18 of 20 in both reruns, from the missing patient labels.
+- **"The remaining misses are judgment, not context": now measured.** Session-note misses are in context (96 of 96); allergy misses are not (285 of 305).
 
 ## Limits
 
-- One run per task per condition on Dec 1; three marathons and 20 single tasks per condition. Small samples throughout.
-- Synthetic patients and tasks we designed; one kind of buried fact on the standard tasks.
-- The Nov 29 to 30 runs and the Dec 1 runs were on different days and accounts. `proxy3p` is the only same-day match to the proxy v1 baseline.
-- The CHI-Bench analysis is correlational, and no Marathon traces are public.
-- Several conditions combine changes (`findable+ledger2`), so their parts are not separated.
+- Three runs each for production and the two proxies on the standard sets; one run for the verify prompt. Reworded and safety tasks ran once per condition.
+- Synthetic patients and tasks we wrote. The wording tasks, synonym list and concept table come from the same team.
+- Long marathons were built by joining shorter ones, and only one session note tests long range.
+- Round 1 used a different day, machine and account from later runs. Codex deferred the tool definitions in both: the deferral notice is in the saved requests of all 211 run folders from Nov 29 to Dec 1 (verify and proxy runs included) and of all 96 sampled December production runs.
+- LOCA-bench ran at one data scale with one model.
+- The CHI-Bench analysis is correlational and covers single tasks only.
 
 ## Where everything is
 
 | Report | Contents |
 |---|---|
-| `reports/codex_failures.md` | CHI-Bench failure categories, context evidence, fixes A to E |
+| `reports/codex_failures.md`, `reports/chibench_public.md` | CHI-Bench failure categories and context evidence |
 | `reports/chibench_proxy_bound.md` | How much of CHI-Bench the proxy could address |
-| `reports/headtohead_results.md`, `reports/headtohead_breakdown.md` | Nov 29 to 30 head-to-head runs, both models, misses by cause |
-| `reports/proxy_v2.md` | Proxy v2 and all Dec 1 results |
-| `reports/ledger_v2.md` | Why the plain ledger underperformed (tool discovery), `findable`, `ledger2`, `ledger-gap` |
-| `reports/search_v3.md` | Concept search, held-out benchmarks, reworded and safety tasks, patient labels, proxy3 results |
+| `reports/headtohead_results.md`, `reports/headtohead_breakdown.md` | Round-1 runs, both models, misses by cause |
+| `reports/proxy_v2.md`, `reports/ledger_v2.md`, `reports/search_v3.md` | Proxy versions, tool discovery, concept search, patient labels |
 | `reports/search_bench*.md`, `reports/variants_*.md` | Benchmark and task-check details |
 
 Code: `ehr/` (mock EHR, MCP server, proxy, ledger, task builders), `headtohead/` (run driver, breakdowns, tool-call analysis), `chibench/` (trace analysis). `AGENTS.md` lists every command. Run folders are not committed.

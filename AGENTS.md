@@ -337,3 +337,35 @@ python -m chibench.proxy_bound data/raw/chibench-leaderboard/benchmarks/chi-benc
 ```
 
 Second model: the job ID does not include the model, so give each model its own results folder (for example `runs/h2h_l4_terra`).
+
+Request-level coverage: for every missed patient, whether the deciding note was in any request sent to the model (never shown, shown then lost, or in context). Needs the runner's saved request bodies:
+
+```
+python -m headtohead.coverage runs/variants_l4 runs/long32 --out reports/coverage.md
+```
+
+Session notes: for every subtask the appointment note governs, whether Codex applied it, by position in the session, input size, and whether the latest compaction summary restated it:
+
+```
+python -m headtohead.notes runs/long32 runs/long48 --out reports/session_notes.md
+```
+
+## Longer sessions and the reminder ablation
+
+`ehr/join_marathons.py` joins existing marathons into 32- and 48-task sessions (later marathons are renamed where IDs collide; only the first marathon's session notes are kept). `ehr/remind_marathon.py` copies a marathon and restates the session notes in every task prompt from task 4 on.
+
+```
+python -m ehr.join_marathons --inputs data/ehr_l4_long16/marathon/marathon-L4-000.json data/ehr_l4_long16/marathon/marathon-L4-001.json --task-id marathon32-L4-000 --out data/ehr_l4_long32
+python -m ehr.remind_marathon --input data/ehr_l4_long48/marathon/marathon48-L4-000.json --out data/ehr_l4_long48_remind
+RUNNER=/path/to/codex-runner sh scripts/replicates.sh   # reruns of the main comparison, two repeats
+RUNNER=/path/to/codex-runner sh scripts/remind.sh       # reminder ablation, three runs per condition
+```
+
+## LOCA-bench
+
+`locabench/run_loca.py` runs LOCA-bench tasks through the same runner. One aggregate MCP server (`locabench/aggregate_server.py`) sits in front of the task's own servers, with the output proxy for proxy conditions. `locabench/paged_read.py` is the paged-read fix (`+pagedread-loca`): long JSON is sent compact when it fits, and otherwise replaced by text that does not parse plus the exact `read_output` call that returns it in valid chunks. Run with LOCA-bench's Python, since it imports LOCA's environments:
+
+```
+path/to/LOCA-bench/.venv/bin/python locabench/run_loca.py --scales 128k --states 1 2 3 4 --harnesses codex-shipped codex-shipped+proxy3p codex-shipped+proxy3p+pagedread-loca --runner-bin /path/to/codex-runner --out runs/loca_paged
+python -m headtohead.loca_diag runs/loca_paged --scale 128k   # JSON parse errors and cut outputs per run
+```
