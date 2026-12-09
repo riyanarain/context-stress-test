@@ -2,6 +2,8 @@
 
 Stress tests for how coding agents handle very long tool outputs on healthcare tasks. Riya Narain and Brooke Ballhaus, Stanford CS 224V, Fall 2026.
 
+The final paper is [paper.pdf](paper.pdf), and a screen recording of the demo is [demo/demo.mp4](demo/demo.mp4).
+
 Agents can only use what is in their context. Production coding agents such as Codex cut long tool results to fit, and a cut result can hide the one fact a clinical decision depends on. We ask how much of Codex's failure on long-horizon healthcare work comes from lost context, and whether managing context at the tool layer fixes it.
 
 ## What is in this repo
